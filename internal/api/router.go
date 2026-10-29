@@ -36,6 +36,8 @@ func Router(h *Handler, authMiddleware func(http.Handler) http.Handler) http.Han
 		r.Get("/", h.ListSchedules)
 		r.Post("/extract", http.TimeoutHandler(http.HandlerFunc(h.ExtractSchedules), extractProcessingTimeout, `{"error":"extraction timed out"}`).ServeHTTP)
 		r.Post("/recurrence/preview", h.PreviewRecurrence)
+		r.Post("/import/preview", h.PreviewICSImport)
+		r.Post("/import/confirm", h.ConfirmICSImport)
 		r.Post("/bulk-delete", h.BulkDeleteSchedules)
 
 		r.Route("/{id}", func(r chi.Router) {

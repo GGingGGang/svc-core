@@ -529,6 +529,10 @@ func (h *Handler) UpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusPreconditionFailed, "schedule changed; reload and retry")
 		return
 	}
+	if errors.Is(err, service.ErrPastOccurrence) {
+		writeError(w, http.StatusConflict, "past recurrence occurrences cannot be changed")
+		return
+	}
 	if errors.Is(err, service.ErrNotRecurring) {
 		writeError(w, http.StatusBadRequest, "following scope requires a recurring schedule")
 		return
@@ -709,6 +713,10 @@ func (h *Handler) DeleteSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusPreconditionFailed, "schedule changed; reload and retry")
 		return
 	}
+	if errors.Is(err, service.ErrPastOccurrence) {
+		writeError(w, http.StatusConflict, "past recurrence occurrences cannot be changed")
+		return
+	}
 	if errors.Is(err, service.ErrAccountDeleted) {
 		writeError(w, http.StatusGone, "account has been deleted")
 		return
@@ -778,6 +786,10 @@ func (h *Handler) BulkDeleteSchedules(w http.ResponseWriter, r *http.Request) {
 	}
 	if errors.Is(err, service.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "one or more schedules not found")
+		return
+	}
+	if errors.Is(err, service.ErrPastOccurrence) {
+		writeError(w, http.StatusConflict, "past recurrence occurrences cannot be changed")
 		return
 	}
 	if errors.Is(err, service.ErrAccountDeleted) {

@@ -1,50 +1,32 @@
 # svc-core 구현 기록
 
-## 진행 중: 일정·리마인더 API 계약
+## 구현 상태
 
-- `VIW-003~012`: `GET /schedules`는 `from`/`to`가 필수이고 최대 366일 범위만 조회한다. 기본 `limit=20`, 허용 범위 1~100이며 `(start_at,id)` keyset cursor를 쓴다. cursor는 사용자·기간·상태·검색어·표시 timezone에 묶인다. `q`는 제목/장소 literal substring 검색이며 `%`와 `_`를 와일드카드로 처리하지 않는다. 응답에 `schedules`와 nullable `next_cursor`가 항상 있다. 시간 일정은 기간 중첩, 종일 일정은 표시 timezone 기준 현지 날짜 범위 중첩으로 계산한다. 레거시 비한정 목록은 폐지했다.
-- `SCH-010`: PATCH는 현재 revision을 포함한 강한 ETag의 `If-Match`를 요구한다. 새 요청의 오래된 revision은 412, 헤더 누락은 428이다. 동일 idempotency key와 동일 요청 본문/If-Match의 replay는 revision 비교보다 먼저 반환한다. 서로 다른 필드 PATCH는 행잠금 안에서 최신 행을 병합한다.
-- `SCH-015`: bulk-delete는 모든 ID가 요청 사용자에게 속할 때만 원자적으로 삭제한다. foreign/missing ID가 하나라도 있으면 전체를 404로 거절한다.
-- `SCH-017`: 복제는 `POST /schedules/{id}/clone`으로 제공한다. 자세한 동작과 검증은 최근 구현 항목을 참조한다.
-- 날짜/시간: IANA timezone과 date-only 종일 일정의 `[start_date,end_date)`를 저장한다. 기존 timezone 없는 일정은 UTC로 간주하고 기존 종일 일정 날짜도 UTC instant에서 보정한다. 사용자 timezone 변경으로 날짜를 다시 계산하지 않는다. local datetime의 DST gap은 422, fold는 `earlier|later`를 요구한다. UTC RFC3339 입력도 지원한다.
-- `REM-002/003`: 일정당 리마인더는 최대 5개, offset은 0~10080분이며 중복 offset/channel은 409다. 신규 저장 채널은 Telegram만 허용하고 Notify의 내부 capability API에서 사용자 소유의 verified+consented 연결을 확인한다. 빈 목록은 리마인더 없음이다. 기존 push/email/none 행은 마이그레이션에서 제거하지 않는다.
-- 내부 dispatch 검증: `/internal/reminders/{scheduleID}/validity`는 상수시간 Bearer 비교, 현재 일정/소유자/상태/리마인더, Auth 계정 활성 상태를 확인한다. revision이 달라져도 현재 channel+offset과 계산한 `remind_at`이 요청값과 같으면 유효하며 최신 일정 snapshot을 돌려준다. 시간/채널/상태 변경, 삭제, 비활성 계정은 `valid:false`다. 종일 일정의 dispatch 시각은 일정 timezone의 시작일 09:00에서 offset을 뺀 instant다.
-
-## AI 원문 보존
-
-- `AIX-016`: 추출 후보의 제목과 시각 구간이 겹치는 본인 일정이 있으면 `possible_duplicate`를 추가하고 `needs_confirmation=true`로 반환한다. 취소된 일정은 제외하며 어떤 기존 일정도 자동 삭제/교체하지 않는다.
-- `AIX-017`: 새 extraction의 원문과 결과 JSON은 DB에 저장하지 않고 메타데이터만 남긴다. 기존 데이터를 migration에서 자동 삭제하지 않는다. `cmd/cleanup-extractions`는 필수 cutoff를 받아 기본 dry-run으로 대상 수를 보여주고, 명시적인 `--apply`에서만 cutoff 이전 원문/결과를 지운다. 기존 데이터 정리 실행은 운영 작업으로 남겨 두었다.
-- `KEY-002`: Gemini의 `API_KEY_INVALID` 공급자 응답을 사용자 키 오류로 매핑하며 공용 키로 fallback하지 않는다. 기준 문서는 [Gemini API errors](https://ai.google.dev/gemini-api/docs/generate-content/api-errors?hl=en)다.
-
-## 남은 core 요구사항
-
-- `EXT-001~005`: bounded 회차 materialization/preview 및 `this|following` occurrence field edit/delete가 구현됐다. 기존 series 규칙 자체를 바꾸는 API와 규칙 변경 뒤 삭제 예외를 보존하는 작업은 남아 있다.
-- `EXT-007~009`: ICS 가져오기 preview, 사용자 선택 확정 저장, 중복 확인이 아직 구현되지 않았다.
+- `SCH-010`: PATCH는 트랜잭션 안에서 일정 행을 잠근 뒤 현재 행과 입력 필드를 병합하고, 병합된 시작·종료 시각을 검증한다. `If-Match` revision 충돌은 412로 응답하며 같은 멱등 키의 동일 요청 재전송은 원래 응답을 재사용한다.
+- `SCH-015`: 소유자 범위의 bulk delete를 제공한다. ID 하나라도 없거나 다른 사용자의 것이면 전체 요청을 거절하고, 삭제와 outbox 이벤트 기록은 원자적으로 처리한다.
+- `SCH-017`: clone은 원본 ID와 override 본문을 포함한 전용 멱등 요청으로 처리한다. 원본 일정이 바뀐 뒤에도 같은 요청을 재전송하면 저장된 응답을 돌려주며, 다른 원본이나 선택을 같은 키로 재사용하면 409다. 본문은 128 KiB로 제한한다.
+- `VIW-003~012`: 검색은 제목·장소의 literal substring이며 모든 조회는 사용자 범위로 제한한다. 기간 조회는 커서와 1~100 limit의 bounded 경로를 제공한다. cursor만 단독 입력, 잘못된 cursor, 필터가 바뀐 cursor는 400이다. 예전 무제한 목록 응답은 호환 목적으로 남아 있어 완전한 서버 hard cap은 아직 달성하지 않았다.
+- `REM-002/003`: 일정당 리마인더는 최대 5개, offset은 0~10080분이고 중복 offset/channel은 409다. 신규 저장 채널은 Notify 내부 capability API에서 확인된 Telegram만 허용한다. 기존 push/email/none 행은 자동 삭제하지 않는다.
+- `AIX-016/017`: 추출 후보는 동일 사용자의 제목과 시간 중복으로 가능한 중복을 표시하며 자동 수정·삭제하지 않는다. 새 원문은 기본 보관하지 않는다. 기존 원문은 migration으로 지우지 않으며 `cmd/cleanup-extractions`의 cutoff 기반 dry-run과 명시적 apply로 정리한다.
+- `KEY-002`: Gemini `API_KEY_INVALID` 응답을 사용자 키 오류로 처리하고 공용 키로 fallback하지 않는다. 근거: [Gemini API errors](https://ai.google.dev/gemini-api/docs/generate-content/api-errors?hl=en).
+- `EXT-001~005`: 일·주·월 반복은 최대 1년 또는 100회 안에서 일반 일정 행으로 구체화한다. DST 불명확 시각은 명시적으로 거절하고 존재하지 않는 월간 날짜는 건너뛴다. `this`와 `following` 변경·삭제 및 bulk delete는 시작 시각이 이미 지난 반복 회차를 보존한다. `following`은 잠금한 대상 행별로 시작 시각을 검사하여, 뒤쪽 회차가 별도로 과거로 이동된 경우에도 이를 건너뛴다. 이 규칙은 이벤트 종료가 아닌 시작 시각 기준이다. 영구 반복 generator는 사용하지 않는다.
+- `EXT-006`: `GET /schedules.ics`는 사용자 범위의 제한된 기간과 최대 100개 결과를 제공하며 초과 시 413을 반환한다. RFC 5545 escaping/folding, all-day exclusive end date, UTC timed event를 지원한다.
+- `EXT-007~009`: ICS preview는 파일 원문을 저장하지 않고 최대 1 MiB/100 VEVENT를 파싱하며 preview는 30분 보관한다. 업로드만으로 일정은 만들지 않는다. 지원하지 않는 속성·반복, 중복 singleton, 잘못된 parameter, 날짜/시간 오류는 항목별 issue로 표시하고 저장을 막는다. 사용자가 선택한 1~100개 유효 항목은 한 transaction에서 일정과 outbox 이벤트로 저장한다. 파일 SHA-256은 90일간 중복 경고에 사용한다. import idempotency 응답은 재전송에 재사용한다. `source=ics`를 반환한다.
+- `POL-19`: 리마인더 한도와 유효 범위를 저장 서비스에서 검사한다. 기존 초과 데이터는 자동 삭제하지 않는다.
+- 계정 삭제: 내부 lifecycle 요청을 멱등 처리하고 소유 일정·리마인더·추출·멱등 응답·outbox 및 ICS preview 데이터를 제거한다. 불투명 user ID tombstone은 늦은 쓰기와 이벤트 재생성을 막기 위해 유지한다.
+- 알림 사전 확인: 내부 validity API는 최신 소유자·계정·상태·채널·offset·계산된 remind_at을 확인한다. revision 숫자만 바뀌었어도 알림 시각이 동일하면 최신 일정을 유효 응답에 담는다.
+- 시간대/all-day: 새 일정은 IANA timezone과 고정 start_date/end_date(종료 exclusive)를 보존한다. 사용자의 표시 시간대 변경은 저장된 all-day 날짜를 재계산하지 않는다. timezone이 없는 기존 행은 UTC로 해석한다.
 
 ## 검증
 
 - `go test ./...` 통과.
-- `go test -tags=integration -run '^$' ./internal/api ./internal/db` 통과(통합 테스트 컴파일 확인).
-- OpenAPI YAML 파싱 통과.
-- Docker CLI/daemon을 사용할 수 없어 MySQL/NATS 컨테이너 통합 테스트는 실행하지 못했다.
-- DST 경계, 리마인더 instant, 내부 토큰 비교의 단위 테스트를 추가했다. DB 의존 validity 시나리오(메타데이터 revision 유지 및 변경 instant 거부)와 계정 삭제 통합 시나리오도 작성했으나 Docker 부재로 실행은 확인하지 못했다.
+- `go test -tags=integration -run '^$' ./internal/api ./internal/db` 통과. DB/NATS 통합 테스트는 컴파일만 확인했으며 실제 Docker 기반 실행은 하지 못했다.
+- `git diff --check` 통과.
+- OpenAPI YAML은 현재 import, ICS source, bounded 목록, revision 및 reminder 계약을 반영한다.
+- sqlc 재생성은 Windows Go toolchain의 `runtime/cgo`/`cc1.exe: 64-bit mode not compiled in` 오류로 완료하지 못했다. SQL과 repository 생성 코드는 수동으로 일치시켰으며 sqlc 성공으로 기록하지 않는다.
 
-## 최근 구현
+## 남은 제한
 
-- `SCH-017`: `POST /schedules/{id}/clone`으로 소유자 범위 안에서 일정을 복제한다. 제목/설명/장소/시간/시간대/all-day 날짜를 선택적으로 덮어쓸 수 있고, 미지정 필드는 원본 값을 유지한다. 새 UUID·revision 1로 생성하며 상태는 `confirmed`, 출처는 `manual`로 초기화한다. 원본 알림 정의는 Notify capability에서 현재 검증된 Telegram 채널일 때만 복제하고, 키 재사용 본문 충돌은 409로 거절한다. 기존 추출·dispatch 이력은 복사하지 않는다. 통합 테스트는 새 일정 생성, 알림 ID 재발급, 동일 키 재시도 및 교차 사용자 404를 확인한다.
-- `AIX-016` API 응답 계약: 추출 후보 중복 의심 시 `needs_confirmation=true`, `issues`에 `possible_duplicate`를 포함한다. `duplicate_of` ID는 제공하지 않는다. 판정은 같은 사용자의 저장 일정 중 제목 trim/lower 일치 및 시간 구간 겹침이며 기존 일정을 수정하거나 삭제하지 않는다.
-- 검증: `go test ./...` 통과, `git diff --check` 통과. Docker 통합 테스트 실행 환경은 사용할 수 없어 실제 DB/NATS 통합 실행은 미검증이다.
-
-- `EXT-006`: `GET /schedules.ics?from&to&timezone` exports only the authenticated user's bounded `[from,to)` range as RFC 5545 text/calendar. It uses a hard 100-event cap and returns 413 with a request to narrow the range rather than silently truncate. All-day events keep their exclusive local date end; timed values are emitted in UTC. Text values are escaped and folded at 75 octets without splitting UTF-8. Includes X-Event-Count; excludes credentials and AI metadata. Tests cover escaping, all-day boundaries, CRLF and Unicode folding.
-- 검증: `go test ./...` 통과, `git diff --check` 통과. Export DB handler integration is not run because Docker is unavailable.
-
-## 최근 검증 및 기준점
-
-- `EXT-001~005` (구현 일부): POST create에 bounded recurring rule을 받아 최대 100개/1년 이내 occurrence row를 한 트랜잭션으로 materialize한다. 각 row는 기존 schedule event/reminder 경로를 사용한다. `/schedules/recurrence/preview`는 월별 없는 날짜를 `skipped`로 반환하고, local DST gap은 422, fold는 `earlier|later`로 명시한다. occurrence PATCH/DELETE의 `scope=following`은 선택 ETag 검증과 모든 후속 row 갱신/삭제 및 outbox 이벤트를 한 트랜잭션으로 묶는다. 규칙 replacement와 durable deletion exception은 남아 있다.
-- `EXT-006`: `GET /schedules.ics`는 최대 100개를 반환하고 초과하면 413을 반환한다. RFC 5545 escaping/folding, all-day exclusive dates, Unicode boundary unit tests 통과.
-- `SCH-017`: clone API 구현 및 커밋 `779ef67`. 복제 결과는 새 UUID/revision 1, status confirmed/source manual이며 원래 추출/dispatch 이력을 공유하지 않는다. root review 후 clone 전용 idempotency replay 개선은 다음 작업이다.
-- `AIX-016`: same-user same-title(trim/lower) + overlapping interval 후보에 `needs_confirmation=true`, `issues:["possible_duplicate"]`를 반환한다. 자동 수정/삭제는 없다. API 통합 테스트는 Docker 필요.
-- `KEY-002`: root 커밋 `221ec0a`에서 Gemini `google.rpc.ErrorInfo.reason=API_KEY_INVALID`를 잘못된 사용자 키로 매핑하고 공용 키로 fallback하지 않는 재시도 테스트를 추가했다. 기준 문서: [Gemini API errors](https://ai.google.dev/gemini-api/docs/generate-content/api-errors?hl=en).
-- `go test ./...` 통과. `go test -tags=integration -run '^$' ./internal/api ./internal/db` 통과는 통합 테스트 컴파일 확인만 의미한다. Docker CLI가 없어 DB/NATS 통합 테스트는 실행하지 못했다.
-- sqlc `go run ... generate`는 Windows Go toolchain의 `runtime/cgo`/`cc1.exe: 64-bit mode not compiled in` 오류로 실행되지 않았다. SQL source와 해당 generated repository method를 맞춰 갱신했으며, 이를 sqlc 재생성 성공으로 보고하지 않는다.
-- `SCH-017` 보완: clone 전용 멱등 작업 공간을 사용하고 요청 해시에 원본 ID와 원문 override body를 포함한다. 재전송은 원본 재조회나 알림 채널 재검증 전에 저장된 clone 응답을 돌려주며, 일반 create 키와 충돌하지 않는다. 원본 수정 이후 replay를 확인하는 DB 통합 테스트를 추가했다.
+- 레거시 무제한 목록 호환 경로가 남아 있어 모든 목록 요청이 bounded라고 주장할 수 없다. 이를 제거하려면 API 버전/호환성 전환이 필요하다.
+- DB/NATS 연동 동작, migration 12 적용, ICS import/export 실제 HTTP·DB 처리, 반복 과거 회차 회귀는 Docker 통합환경에서 아직 실행 검증하지 못했다.
+- ICS 반복 규칙을 저장된 일정에 대한 규칙 교체 API로 편집하는 기능은 제공하지 않는다. 생성 시 제한된 회차를 구체화하고, 기존 회차는 `this`/`following` 범위로 수정한다.

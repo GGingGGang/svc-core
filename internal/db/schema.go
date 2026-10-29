@@ -26,6 +26,8 @@ func CheckReady(ctx context.Context, sqlDB *sql.DB) error {
 		{"account_deletion_tombstones", "user_id,created_at"},
 		{"schedule_series", "series_id,user_id,recurrence_json,created_at"},
 		{"schedule_occurrences", "schedule_id,series_id,occurrence_index,local_start,local_date"},
+		{"schedule_import_previews", "preview_id,user_id,file_hash,items_json,expires_at"},
+		{"schedule_import_file_hashes", "user_id,file_hash,expires_at"},
 	} {
 		rows, err := sqlDB.QueryContext(ctx, "SELECT "+check.columns+" FROM "+check.table+" LIMIT 0")
 		if err != nil {

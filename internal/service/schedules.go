@@ -569,6 +569,9 @@ func (s *Service) UpdateSchedule(ctx context.Context, userID, id uuid.UUID, patc
 	if err != nil {
 		return nil, err
 	}
+	if err := ensureRecurringOccurrenceIsFuture(ctx, tx, userID, id); err != nil {
+		return nil, err
+	}
 	fields := ScheduleFields{Title: before.Title, Description: before.Description, Location: before.Location, StartAt: before.StartAt, EndAt: before.EndAt, AllDay: before.AllDay, Timezone: before.Timezone, StartDate: before.StartDate, EndDate: before.EndDate, Status: before.Status}
 	if patch.Title != nil {
 		fields.Title = *patch.Title
@@ -760,6 +763,24 @@ func (s *Service) updateScheduleFollowing(ctx context.Context, userID, id uuid.U
 	if err != nil {
 		return nil, err
 	}
+	if err := ensureRecurringOccurrenceIsFuture(ctx, tx, userID, id); err != nil {
+		return nil, err
+	}
+	futureTargets := targets[:0]
+	for _, item := range targets {
+		if item.id == id {
+			futureTargets = append(futureTargets, item)
+			continue
+		}
+		past, err := recurringOccurrenceHasStarted(ctx, tx, userID, item.id)
+		if err != nil {
+			return nil, err
+		}
+		if !past {
+			futureTargets = append(futureTargets, item)
+		}
+	}
+	targets = futureTargets
 	selectedFields, err := mergeSchedulePatchFields(selectedBefore, patch)
 	if err != nil {
 		return nil, err
@@ -1021,6 +1042,9 @@ func (s *Service) DeleteSchedule(ctx context.Context, userID, id uuid.UUID, key 
 	if err != nil {
 		return err
 	}
+	if err := ensureRecurringOccurrenceIsFuture(ctx, tx, userID, id); err != nil {
+		return err
+	}
 	q := s.q.WithTx(tx)
 	n, err := q.DeleteSchedule(ctx, repo.DeleteScheduleParams{ID: idBytes(id), UserID: idBytes(userID)})
 	if err != nil {
@@ -1121,6 +1145,24 @@ func (s *Service) DeleteScheduleFollowing(ctx context.Context, userID, id uuid.U
 	if selectedRevision != expectedRevision {
 		return ErrRevisionConflict
 	}
+	if err := ensureRecurringOccurrenceIsFuture(ctx, tx, userID, id); err != nil {
+		return err
+	}
+	futureTargets := targets[:0]
+	for _, item := range targets {
+		if item.id == id {
+			futureTargets = append(futureTargets, item)
+			continue
+		}
+		past, err := recurringOccurrenceHasStarted(ctx, tx, userID, item.id)
+		if err != nil {
+			return err
+		}
+		if !past {
+			futureTargets = append(futureTargets, item)
+		}
+	}
+	targets = futureTargets
 	idList := make([][]byte, len(targets))
 	for i, item := range targets {
 		idList[i] = idBytes(item.id)
@@ -1180,6 +1222,28 @@ func claimScheduleMutation(ctx context.Context, tx *sql.Tx, userID, scheduleID u
 	return response, true, nil
 }
 
+func ensureRecurringOccurrenceIsFuture(ctx context.Context, tx *sql.Tx, userID, scheduleID uuid.UUID) error {
+	past, err := recurringOccurrenceHasStarted(ctx, tx, userID, scheduleID)
+	if err != nil {
+		return err
+	}
+	if past {
+		return ErrPastOccurrence
+	}
+	return nil
+}
+
+func recurringOccurrenceHasStarted(ctx context.Context, tx *sql.Tx, userID, scheduleID uuid.UUID) (bool, error) {
+	var past bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM schedule_occurrences o JOIN schedules s ON s.id=o.schedule_id
+ WHERE o.schedule_id=? AND s.user_id=? AND s.start_at<=UTC_TIMESTAMP(3))`, idBytes(scheduleID), idBytes(userID)).Scan(&past)
+	if err != nil {
+		return false, err
+	}
+	return past, nil
+}
+
 // BulkDeleteSchedules is all-or-nothing: every requested ID must be owned by
 // the caller and remain present after its row lock is acquired.
 func (s *Service) BulkDeleteSchedules(ctx context.Context, userID uuid.UUID, ids []uuid.UUID, key string, requestHash [32]byte) (int64, error) {
@@ -1226,6 +1290,9 @@ func (s *Service) BulkDeleteSchedules(ctx context.Context, userID uuid.UUID, ids
 		}
 		revision, err := lockScheduleRevision(ctx, tx, userID, id)
 		if err != nil {
+			return 0, err
+		}
+		if err := ensureRecurringOccurrenceIsFuture(ctx, tx, userID, id); err != nil {
 			return 0, err
 		}
 		revisions[id] = revision + 1

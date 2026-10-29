@@ -103,6 +103,7 @@ type SchedulesSource string
 const (
 	SchedulesSourceManual SchedulesSource = "manual"
 	SchedulesSourceAi     SchedulesSource = "ai"
+	SchedulesSourceIcs    SchedulesSource = "ics"
 )
 
 func (e *SchedulesSource) Scan(src interface{}) error {

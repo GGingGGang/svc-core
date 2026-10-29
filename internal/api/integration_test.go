@@ -186,7 +186,7 @@ func setupServerWithPublisherWorker(t *testing.T, pub *events.Publisher, aiClnt 
 		tcmysql.WithDatabase("core"),
 		tcmysql.WithUsername("core_test"),
 		tcmysql.WithPassword("core_test"),
-		tcmysql.WithScripts("../../db/migrations/000001_init.up.sql", "../../db/migrations/000002_event_outbox.up.sql", "../../db/migrations/000003_schedule_create_requests.up.sql", "../../db/migrations/000004_ai_request_limits.up.sql", "../../db/migrations/000005_schedule_revision.up.sql", "../../db/migrations/000006_schedule_mutation_requests.up.sql", "../../db/migrations/000008_schedule_timezone_dates.up.sql", "../../db/migrations/000009_telegram_reminder_channel.up.sql", "../../db/migrations/000010_account_deletion_tombstones.up.sql", "../../db/migrations/000011_schedule_series.up.sql"),
+		tcmysql.WithScripts("../../db/migrations/000001_init.up.sql", "../../db/migrations/000002_event_outbox.up.sql", "../../db/migrations/000003_schedule_create_requests.up.sql", "../../db/migrations/000004_ai_request_limits.up.sql", "../../db/migrations/000005_schedule_revision.up.sql", "../../db/migrations/000006_schedule_mutation_requests.up.sql", "../../db/migrations/000008_schedule_timezone_dates.up.sql", "../../db/migrations/000009_telegram_reminder_channel.up.sql", "../../db/migrations/000010_account_deletion_tombstones.up.sql", "../../db/migrations/000011_schedule_series.up.sql", "../../db/migrations/000012_schedule_import_previews.up.sql"),
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() {
@@ -319,7 +319,7 @@ func TestAccountDeletionCleanupLeavesTombstoneAndBlocksWrites(t *testing.T) {
 
 	coreService := service.New(sqlDB, nil, nil)
 	require.NoError(t, coreService.CleanupDeletedAccount(context.Background(), userID))
-	for _, table := range []string{"schedules", "schedule_create_requests", "schedule_mutation_requests", "ai_extractions", "ai_request_users", "ai_request_admissions"} {
+	for _, table := range []string{"schedules", "schedule_create_requests", "schedule_mutation_requests", "schedule_import_previews", "schedule_import_file_hashes", "ai_extractions", "ai_request_users", "ai_request_admissions"} {
 		var count int
 		require.NoError(t, sqlDB.QueryRow("SELECT COUNT(*) FROM "+table+" WHERE user_id = ?", userID[:]).Scan(&count), table)
 		require.Zero(t, count, table+" retains deleted account data")
@@ -350,7 +350,7 @@ func TestCloneScheduleCreatesFreshIdempotentSchedule(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &source))
 	cloneURL := srv.URL + "/schedules/" + source.ID + "/clone"
 	call := func(token string) (int, []byte) {
-		req, err := http.NewRequest(http.MethodPost, cloneURL, strings.NewReader(`{"title":"copy","start_at":"2026-10-02T10:00:00Z"}`))
+		req, err := http.NewRequest(http.MethodPost, cloneURL, strings.NewReader(`{"title":"copy","start_at":"2026-10-02T10:00:00Z","end_at":"2026-10-02T11:00:00Z"}`))
 		require.NoError(t, err)
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
@@ -399,7 +399,7 @@ func TestCreateRecurringScheduleMaterializesOrdinaryBoundedOccurrences(t *testin
 	token := jwks.mint(t, uuid.New().String(), time.Hour)
 	count := 3
 	request := map[string]any{
-		"title": "monthly series", "start_at": "2026-01-31T09:00:00Z", "timezone": "UTC",
+		"title": "monthly series", "start_at": "2030-01-31T09:00:00Z", "timezone": "UTC",
 		"recurrence": map[string]any{"frequency": "MONTHLY", "interval": 1, "count": count},
 	}
 	status, body := doRequest(t, srv.Client(), http.MethodPost, srv.URL+"/schedules", token, request)
@@ -415,7 +415,7 @@ func TestCreateRecurringScheduleMaterializesOrdinaryBoundedOccurrences(t *testin
 	require.NotEmpty(t, series.SeriesID)
 	require.Zero(t, series.Index)
 
-	status, body = doRequest(t, srv.Client(), http.MethodGet, srv.URL+"/schedules?from=2026-01-01T00:00:00Z&to=2026-07-01T00:00:00Z&limit=10", token, nil)
+	status, body = doRequest(t, srv.Client(), http.MethodGet, srv.URL+"/schedules?from=2030-01-01T00:00:00Z&to=2030-07-01T00:00:00Z&limit=10", token, nil)
 	require.Equal(t, http.StatusOK, status, string(body))
 	var list struct {
 		Schedules []struct {
@@ -428,7 +428,7 @@ func TestCreateRecurringScheduleMaterializesOrdinaryBoundedOccurrences(t *testin
 	}
 	require.NoError(t, json.Unmarshal(body, &list))
 	require.Len(t, list.Schedules, 3)
-	require.Equal(t, []string{"2026-01-31", "2026-03-31", "2026-05-31"}, []string{list.Schedules[0].StartAt.Format("2006-01-02"), list.Schedules[1].StartAt.Format("2006-01-02"), list.Schedules[2].StartAt.Format("2006-01-02")})
+	require.Equal(t, []string{"2030-01-31", "2030-03-31", "2030-05-31"}, []string{list.Schedules[0].StartAt.Format("2006-01-02"), list.Schedules[1].StartAt.Format("2006-01-02"), list.Schedules[2].StartAt.Format("2006-01-02")})
 	for index, occurrence := range list.Schedules {
 		require.Equal(t, series.SeriesID, occurrence.SeriesID)
 		require.Equal(t, index, occurrence.OccurrenceIndex)
@@ -436,7 +436,7 @@ func TestCreateRecurringScheduleMaterializesOrdinaryBoundedOccurrences(t *testin
 	secondURL := srv.URL + "/schedules/" + list.Schedules[1].ID
 	status, body = doRequest(t, srv.Client(), http.MethodPatch, secondURL, token, map[string]any{"title": "changed from second", "scope": "following"})
 	require.Equal(t, http.StatusOK, status, string(body))
-	status, body = doRequest(t, srv.Client(), http.MethodGet, srv.URL+"/schedules?from=2026-01-01T00:00:00Z&to=2026-07-01T00:00:00Z&limit=10", token, nil)
+	status, body = doRequest(t, srv.Client(), http.MethodGet, srv.URL+"/schedules?from=2030-01-01T00:00:00Z&to=2030-07-01T00:00:00Z&limit=10", token, nil)
 	require.Equal(t, http.StatusOK, status, string(body))
 	require.NoError(t, json.Unmarshal(body, &list))
 	require.Equal(t, []string{"monthly series", "changed from second", "changed from second"}, []string{list.Schedules[0].Title, list.Schedules[1].Title, list.Schedules[2].Title})
@@ -456,7 +456,7 @@ func TestCreateRecurringScheduleMaterializesOrdinaryBoundedOccurrences(t *testin
 	require.NoError(t, err)
 	require.Equal(t, http.StatusNoContent, deleteResp.StatusCode)
 	require.NoError(t, deleteResp.Body.Close())
-	status, body = doRequest(t, srv.Client(), http.MethodGet, srv.URL+"/schedules?from=2026-01-01T00:00:00Z&to=2026-07-01T00:00:00Z&limit=10", token, nil)
+	status, body = doRequest(t, srv.Client(), http.MethodGet, srv.URL+"/schedules?from=2030-01-01T00:00:00Z&to=2030-07-01T00:00:00Z&limit=10", token, nil)
 	require.Equal(t, http.StatusOK, status, string(body))
 	require.NoError(t, json.Unmarshal(body, &list))
 	require.Len(t, list.Schedules, 2, "deleting this and following occurrences does not recreate them")
@@ -472,6 +472,9 @@ func doRequest(t *testing.T, client *http.Client, method, url, token string, bod
 		getResp, err := client.Do(getReq)
 		require.NoError(t, err)
 		etag = getResp.Header.Get("ETag")
+		if getResp.StatusCode == http.StatusNotFound {
+			etag = `"1"` // Exercise ownership independently of the required precondition.
+		}
 		require.NoError(t, getResp.Body.Close())
 	}
 
@@ -632,7 +635,7 @@ func TestSchedulesIntegration(t *testing.T) {
 
 		status, body := doRequest(t, client, http.MethodPost, srv.URL+"/schedules/"+created.ID+"/reminders", userA, map[string]any{
 			"minutes_before": 10,
-			"channel":        "email",
+			"channel":        "telegram",
 		})
 		require.Equal(t, http.StatusCreated, status, string(body))
 		var added reminderJSON
@@ -675,7 +678,7 @@ func TestSchedulesIntegration(t *testing.T) {
 		require.Equal(t, http.StatusNotFound, status)
 	})
 
-	t.Run("bulk-delete only removes ids owned by the caller", func(t *testing.T) {
+	t.Run("bulk-delete rejects mixed ownership atomically", func(t *testing.T) {
 		var ownedIDs []string
 		for i := 0; i < 3; i++ {
 			_, body := doRequest(t, client, http.MethodPost, srv.URL+"/schedules", userA, map[string]any{
@@ -697,6 +700,12 @@ func TestSchedulesIntegration(t *testing.T) {
 		status, body := doRequest(t, client, http.MethodPost, srv.URL+"/schedules/bulk-delete", userA, map[string]any{
 			"ids": append(append([]string{}, ownedIDs...), foreign.ID),
 		})
+		require.Equal(t, http.StatusNotFound, status, string(body))
+		for _, id := range ownedIDs {
+			status, _ = doRequest(t, client, http.MethodGet, srv.URL+"/schedules/"+id, userA, nil)
+			require.Equal(t, http.StatusOK, status, "rejected batch must leave every owned schedule intact")
+		}
+		status, body = doRequest(t, client, http.MethodPost, srv.URL+"/schedules/bulk-delete", userA, map[string]any{"ids": ownedIDs})
 		require.Equal(t, http.StatusOK, status, string(body))
 		var result struct {
 			Deleted int64 `json:"deleted"`
@@ -862,13 +871,16 @@ func TestUpdateDeleteIdempotency(t *testing.T) {
 	require.Equal(t, http.StatusCreated, status, string(body))
 	var created scheduleJSON
 	require.NoError(t, json.Unmarshal(body, &created))
-	send := func(method, id, key, payload string) (int, []byte) {
+	send := func(method, id, key, payload, revision string) (int, []byte) {
 		t.Helper()
 		req, err := http.NewRequest(method, srv.URL+"/schedules/"+id, strings.NewReader(payload))
 		require.NoError(t, err)
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Idempotency-Key", key)
 		req.Header.Set("Content-Type", "application/json")
+		if revision != "" {
+			req.Header.Set("If-Match", revision)
+		}
 		resp, err := srv.Client().Do(req)
 		require.NoError(t, err)
 		defer resp.Body.Close()
@@ -876,25 +888,25 @@ func TestUpdateDeleteIdempotency(t *testing.T) {
 		require.NoError(t, err)
 		return resp.StatusCode, body
 	}
-	status, first := send(http.MethodPatch, created.ID, "update-key", `{"title":"changed"}`)
+	status, first := send(http.MethodPatch, created.ID, "update-key", `{"title":"changed"}`, `"1"`)
 	require.Equal(t, http.StatusOK, status, string(first))
-	status, _ = send(http.MethodPatch, created.ID, "", `{"status":"tentative"}`)
+	status, _ = send(http.MethodPatch, created.ID, "", `{"status":"tentative"}`, `"2"`)
 	require.Equal(t, http.StatusOK, status)
-	status, replay := send(http.MethodPatch, created.ID, "update-key", `{"title":"changed"}`)
+	status, replay := send(http.MethodPatch, created.ID, "update-key", `{"title":"changed"}`, `"1"`)
 	require.Equal(t, http.StatusOK, status, string(replay))
 	require.JSONEq(t, string(first), string(replay))
-	status, _ = send(http.MethodPatch, created.ID, "update-key", `{"title":"different"}`)
+	status, _ = send(http.MethodPatch, created.ID, "update-key", `{"title":"different"}`, `"1"`)
 	require.Equal(t, http.StatusConflict, status)
-	status, _ = send(http.MethodPatch, created.ID, "cancel-key", `{"status":"cancelled"}`)
+	status, _ = send(http.MethodPatch, created.ID, "cancel-key", `{"status":"cancelled"}`, `"3"`)
 	require.Equal(t, http.StatusOK, status)
-	status, _ = send(http.MethodPatch, created.ID, "cancel-key", `{"status":"cancelled"}`)
+	status, _ = send(http.MethodPatch, created.ID, "cancel-key", `{"status":"cancelled"}`, `"3"`)
 	require.Equal(t, http.StatusOK, status)
 	require.Equal(t, cancelledBefore+1, testutil.ToFloat64(observability.ScheduleMutationsTotal.WithLabelValues("cancel")))
-	status, _ = send(http.MethodDelete, created.ID, "delete-key", "")
+	status, _ = send(http.MethodDelete, created.ID, "delete-key", "", "")
 	require.Equal(t, http.StatusNoContent, status)
-	status, _ = send(http.MethodDelete, created.ID, "delete-key", "")
+	status, _ = send(http.MethodDelete, created.ID, "delete-key", "", "")
 	require.Equal(t, http.StatusNoContent, status)
-	status, _ = send(http.MethodDelete, uuid.NewString(), "delete-key", "")
+	status, _ = send(http.MethodDelete, uuid.NewString(), "delete-key", "", "")
 	require.Equal(t, http.StatusConflict, status)
 	require.Equal(t, deletedBefore+1, testutil.ToFloat64(observability.ScheduleMutationsTotal.WithLabelValues("delete")))
 	var events int
@@ -943,53 +955,82 @@ func TestConcurrentSchedulePatchesPreserveDifferentFields(t *testing.T) {
 	status, _ = doRequest(t, srv.Client(), http.MethodPatch, srv.URL+"/schedules/"+created.ID, token, map[string]any{"end_at": "2026-10-01T09:00:00Z"})
 	require.Equal(t, http.StatusBadRequest, status, "merged end time must remain after start time")
 
-	for i := range 20 {
-		start := make(chan struct{})
-		results := make(chan error, 2)
-		for _, patch := range []map[string]any{{"title": fmt.Sprintf("title-%d", i)}, {"location": fmt.Sprintf("location-%d", i)}} {
-			go func(patch map[string]any) {
-				<-start
-				payload, err := json.Marshal(patch)
-				if err != nil {
-					results <- err
-					return
-				}
-				req, err := http.NewRequest(http.MethodPatch, srv.URL+"/schedules/"+created.ID, bytes.NewReader(payload))
-				if err != nil {
-					results <- err
-					return
-				}
-				req.Header.Set("Authorization", "Bearer "+token)
-				resp, err := srv.Client().Do(req)
-				if err != nil {
-					results <- err
-					return
-				}
-				defer resp.Body.Close()
-				response, err := io.ReadAll(resp.Body)
-				if err != nil {
-					results <- err
-					return
-				}
-				if resp.StatusCode != http.StatusOK {
-					results <- fmt.Errorf("PATCH status %d: %s", resp.StatusCode, response)
-					return
-				}
-				results <- nil
-			}(patch)
-		}
-		close(start)
-		require.NoError(t, <-results)
-		require.NoError(t, <-results)
+	type patchResult struct {
+		field  string
+		status int
+		body   []byte
+		err    error
 	}
-
+	patch := func(field, revision string) patchResult {
+		payload, err := json.Marshal(map[string]string{field: "changed-" + field})
+		if err != nil {
+			return patchResult{err: err}
+		}
+		req, err := http.NewRequest(http.MethodPatch, srv.URL+"/schedules/"+created.ID, bytes.NewReader(payload))
+		if err != nil {
+			return patchResult{err: err}
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		if revision != "" {
+			req.Header.Set("If-Match", revision)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			return patchResult{err: err}
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		return patchResult{field, resp.StatusCode, body, err}
+	}
+	missing := patch("title", "")
+	require.NoError(t, missing.err)
+	require.Equal(t, http.StatusPreconditionRequired, missing.status, string(missing.body))
+	start := make(chan struct{})
+	results := make(chan patchResult, 2)
+	for _, field := range []string{"title", "location"} {
+		go func(field string) { <-start; results <- patch(field, `"1"`) }(field)
+	}
+	close(start)
+	var winner, loser patchResult
+	for range 2 {
+		result := <-results
+		require.NoError(t, result.err)
+		switch result.status {
+		case http.StatusOK:
+			require.Empty(t, winner.field)
+			winner = result
+		case http.StatusPreconditionFailed:
+			require.Empty(t, loser.field)
+			loser = result
+		default:
+			t.Fatalf("unexpected PATCH status %d: %s", result.status, result.body)
+		}
+	}
+	require.NotEmpty(t, winner.field)
+	require.NotEmpty(t, loser.field)
 	status, body = doRequest(t, srv.Client(), http.MethodGet, srv.URL+"/schedules/"+created.ID, token, nil)
 	require.Equal(t, http.StatusOK, status, string(body))
+	var current scheduleJSON
+	require.NoError(t, json.Unmarshal(body, &current))
+	require.Equal(t, int64(2), current.Revision)
+	if winner.field == "title" {
+		require.Equal(t, "changed-title", current.Title)
+		require.Nil(t, current.Location)
+	} else {
+		require.Equal(t, "initial", current.Title)
+		require.NotNil(t, current.Location)
+		require.Equal(t, "changed-location", *current.Location)
+	}
+	retry := patch(loser.field, fmt.Sprintf(`"%d"`, current.Revision))
+	require.NoError(t, retry.err)
+	require.Equal(t, http.StatusOK, retry.status, string(retry.body))
 	var final scheduleJSON
-	require.NoError(t, json.Unmarshal(body, &final))
-	require.Equal(t, "title-19", final.Title)
+	require.NoError(t, json.Unmarshal(retry.body, &final))
+	require.Equal(t, int64(3), final.Revision)
+	require.Equal(t, "changed-title", final.Title)
 	require.NotNil(t, final.Location)
-	require.Equal(t, "location-19", *final.Location)
+	require.Equal(t, "changed-location", *final.Location)
 }
 
 func TestSchedulePaginationAndSearch(t *testing.T) {

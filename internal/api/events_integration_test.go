@@ -165,8 +165,7 @@ func TestSchedulesPublishDomainEvents(t *testing.T) {
 	require.Equal(t, created.ID, deletedEvt.ScheduleID)
 	require.Equal(t, userID, deletedEvt.UserID)
 
-	// bulk-delete → one deleted.v1 per id actually owned; an id that was
-	// never created (so never owned by anyone) must not get one.
+	// A missing ID rejects the entire bulk delete without publishing events.
 	var ownedIDs []string
 	for i := 0; i < 2; i++ {
 		_, body := doRequest(t, client, http.MethodPost, srv.URL+"/schedules", token, map[string]any{
@@ -182,6 +181,15 @@ func TestSchedulesPublishDomainEvents(t *testing.T) {
 	status, body = doRequest(t, client, http.MethodPost, srv.URL+"/schedules/bulk-delete", token, map[string]any{
 		"ids": append(append([]string{}, ownedIDs...), neverOwnedID),
 	})
+	require.Equal(t, http.StatusNotFound, status, string(body))
+	for _, id := range ownedIDs {
+		status, _ = doRequest(t, client, http.MethodGet, srv.URL+"/schedules/"+id, token, nil)
+		require.Equal(t, http.StatusOK, status)
+	}
+	var rowsAfterRejection int
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM event_outbox").Scan(&rowsAfterRejection))
+	require.Equal(t, 7, rowsAfterRejection, "a rejected batch must emit no events")
+	status, body = doRequest(t, client, http.MethodPost, srv.URL+"/schedules/bulk-delete", token, map[string]any{"ids": ownedIDs})
 	require.Equal(t, http.StatusOK, status, string(body))
 
 	seen := map[string]bool{}

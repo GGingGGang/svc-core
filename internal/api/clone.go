@@ -48,8 +48,13 @@ func (h *Handler) CloneSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	var requestBody []byte
 	if r.Body != nil {
-		requestBody, err = io.ReadAll(r.Body)
+		requestBody, err = io.ReadAll(http.MaxBytesReader(w, r.Body, 128<<10))
 		if err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+				return
+			}
 			writeError(w, http.StatusBadRequest, "invalid request body")
 			return
 		}

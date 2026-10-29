@@ -374,11 +374,22 @@ func TestCloneScheduleCreatesFreshIdempotentSchedule(t *testing.T) {
 	require.Len(t, clone.Reminders, 1)
 	require.NotEqual(t, source.Reminders[0].ID, clone.Reminders[0].ID)
 
+	editSource, err := http.NewRequest(http.MethodPatch, srv.URL+"/schedules/"+source.ID, strings.NewReader(`{"title":"source edited after clone"}`))
+	require.NoError(t, err)
+	editSource.Header.Set("Authorization", "Bearer "+user)
+	editSource.Header.Set("Content-Type", "application/json")
+	editSource.Header.Set("If-Match", `"1"`)
+	editResponse, err := srv.Client().Do(editSource)
+	require.NoError(t, err)
+	editResponse.Body.Close()
+	require.Equal(t, http.StatusOK, editResponse.StatusCode)
+
 	status, body = call(user)
 	require.Equal(t, http.StatusCreated, status)
 	var replay scheduleJSON
 	require.NoError(t, json.Unmarshal(body, &replay))
 	require.Equal(t, clone.ID, replay.ID, "exact idempotent retry returns the same clone")
+	require.Equal(t, clone.Title, replay.Title, "retry is independent of source edits")
 	status, _ = call(otherUser)
 	require.Equal(t, http.StatusNotFound, status, "source schedules are user-scoped")
 }

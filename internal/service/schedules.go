@@ -111,6 +111,89 @@ func (s *Service) CreateSchedule(ctx context.Context, userID uuid.UUID, in Creat
 	return sch, nil
 }
 
+// CloneSchedule creates a clone under an operation-specific idempotency key.
+// The caller hashes the source ID and raw override request so retries do not
+// depend on the source's current values or reminder-channel availability.
+func (s *Service) CloneSchedule(ctx context.Context, userID, sourceID uuid.UUID, in CreateScheduleInput, key string, requestHash [32]byte) (*Schedule, error) {
+	if in.Timezone == "" {
+		in.Timezone = "UTC"
+	}
+	if err := validateReminderSet(in.Reminders); err != nil {
+		return nil, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err := ensureAccountNotDeleted(ctx, tx, userID); err != nil {
+		return nil, err
+	}
+	if key != "" {
+		response, replay, err := claimScheduleMutation(ctx, tx, userID, sourceID, "clone", key, requestHash)
+		if err != nil {
+			return nil, err
+		}
+		if replay {
+			var saved Schedule
+			if err := json.Unmarshal(response, &saved); err != nil {
+				return nil, err
+			}
+			return &saved, nil
+		}
+	}
+	id, err := uuid.NewV7()
+	if err != nil {
+		return nil, err
+	}
+	q := s.q.WithTx(tx)
+	status := in.Status
+	if status == "" {
+		status = "confirmed"
+	}
+	source := in.Source
+	if source == "" {
+		source = "manual"
+	}
+	if err := q.CreateSchedule(ctx, repo.CreateScheduleParams{
+		ID: idBytes(id), UserID: idBytes(userID), Title: in.Title,
+		Description: nullString(in.Description), Location: nullString(in.Location),
+		StartAt: in.StartAt, EndAt: nullTime(in.EndAt), AllDay: in.AllDay,
+		Timezone: in.Timezone, StartDate: nullDate(in.StartDate), EndDate: nullDate(in.EndDate),
+		Status: repo.SchedulesStatus(status), Source: repo.SchedulesSource(source),
+		ExtractionID: extractionIDToNullString(in.ExtractionID),
+	}); err != nil {
+		return nil, err
+	}
+	for _, reminder := range in.Reminders {
+		reminderID, err := uuid.NewV7()
+		if err != nil {
+			return nil, err
+		}
+		if err := q.AddReminder(ctx, repo.AddReminderParams{ID: idBytes(reminderID), ScheduleID: idBytes(id), MinutesBefore: reminder.MinutesBefore, Channel: repo.ScheduleRemindersChannel(reminder.Channel)}); err != nil {
+			return nil, err
+		}
+	}
+	created, err := getSchedule(ctx, q, userID, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := enqueueScheduleEvent(ctx, tx, events.SubjectScheduleCreated, created); err != nil {
+		return nil, err
+	}
+	if key != "" {
+		if _, err := tx.ExecContext(ctx, "UPDATE schedule_mutation_requests SET response_json=? WHERE user_id=? AND operation='clone' AND idempotency_key=?", mustJSON(created), idBytes(userID), key); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	observability.ScheduleMutationsTotal.WithLabelValues("create").Inc()
+	s.dispatchOutbox(ctx)
+	return created, nil
+}
+
 // claimScheduleCreate locks one user's create operation until its schedule,
 // reminders, outbox event, and replay response commit together.
 func claimScheduleCreate(ctx context.Context, tx *sql.Tx, userID uuid.UUID, in CreateScheduleInput) (*Schedule, error) {
@@ -280,6 +363,31 @@ func (s *Service) ReplayScheduleUpdate(ctx context.Context, userID, id uuid.UUID
 	}
 	if _, err := s.GetSchedule(ctx, userID, id); err != nil {
 		return nil, false, err
+	}
+	var saved Schedule
+	if err := json.Unmarshal(response, &saved); err != nil {
+		return nil, false, err
+	}
+	return &saved, true, nil
+}
+
+// ReplayScheduleClone resolves a committed clone before reading its source or
+// rechecking notification capabilities.
+func (s *Service) ReplayScheduleClone(ctx context.Context, userID, sourceID uuid.UUID, key string, requestHash [32]byte) (*Schedule, bool, error) {
+	if key == "" {
+		return nil, false, nil
+	}
+	var savedID, savedHash, response []byte
+	err := s.db.QueryRowContext(ctx, `SELECT schedule_id, request_hash, response_json FROM schedule_mutation_requests
+ WHERE user_id=? AND operation='clone' AND idempotency_key=? AND expires_at>UTC_TIMESTAMP(3)`, idBytes(userID), key).Scan(&savedID, &savedHash, &response)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if !bytes.Equal(savedID, idBytes(sourceID)) || !bytes.Equal(savedHash, requestHash[:]) {
+		return nil, false, ErrIdempotencyConflict
 	}
 	var saved Schedule
 	if err := json.Unmarshal(response, &saved); err != nil {

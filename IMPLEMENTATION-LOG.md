@@ -47,3 +47,4 @@
 - `KEY-002`: root 커밋 `221ec0a`에서 Gemini `google.rpc.ErrorInfo.reason=API_KEY_INVALID`를 잘못된 사용자 키로 매핑하고 공용 키로 fallback하지 않는 재시도 테스트를 추가했다. 기준 문서: [Gemini API errors](https://ai.google.dev/gemini-api/docs/generate-content/api-errors?hl=en).
 - `go test ./...` 통과. `go test -tags=integration -run '^$' ./internal/api ./internal/db` 통과는 통합 테스트 컴파일 확인만 의미한다. Docker CLI가 없어 DB/NATS 통합 테스트는 실행하지 못했다.
 - sqlc `go run ... generate`는 Windows Go toolchain의 `runtime/cgo`/`cc1.exe: 64-bit mode not compiled in` 오류로 실행되지 않았다. SQL source와 해당 generated repository method를 맞춰 갱신했으며, 이를 sqlc 재생성 성공으로 보고하지 않는다.
+- `SCH-017` 보완: clone 전용 멱등 작업 공간을 사용하고 요청 해시에 원본 ID와 원문 override body를 포함한다. 재전송은 원본 재조회나 알림 채널 재검증 전에 저장된 clone 응답을 돌려주며, 일반 create 키와 충돌하지 않는다. 원본 수정 이후 replay를 확인하는 DB 통합 테스트를 추가했다.

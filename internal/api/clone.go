@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -40,6 +41,31 @@ func (h *Handler) CloneSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid schedule id")
 		return
 	}
+	key, validKey := idempotencyKey(r)
+	if !validKey {
+		writeError(w, http.StatusBadRequest, "invalid Idempotency-Key")
+		return
+	}
+	var requestBody []byte
+	if r.Body != nil {
+		requestBody, err = io.ReadAll(r.Body)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+	}
+	requestHash := sha256.Sum256(append(append([]byte(sourceID.String()), 0), requestBody...))
+	if replay, found, err := h.svc.ReplayScheduleClone(r.Context(), userID, sourceID, key, requestHash); err != nil {
+		if errors.Is(err, service.ErrIdempotencyConflict) {
+			writeError(w, http.StatusConflict, "Idempotency-Key reused with different content")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to replay clone")
+		}
+		return
+	} else if found {
+		writeScheduleJSON(w, http.StatusCreated, replay)
+		return
+	}
 	source, err := h.svc.GetSchedule(r.Context(), userID, sourceID)
 	if errors.Is(err, service.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "schedule not found")
@@ -50,8 +76,8 @@ func (h *Handler) CloneSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req cloneScheduleRequest
-	if r.Body != nil {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+	if len(requestBody) != 0 {
+		if err := json.Unmarshal(requestBody, &req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid json body")
 			return
 		}
@@ -192,11 +218,6 @@ func (h *Handler) CloneSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, message)
 		return
 	}
-	key, validKey := idempotencyKey(r)
-	if !validKey {
-		writeError(w, http.StatusBadRequest, "invalid Idempotency-Key")
-		return
-	}
 	reminderInputs := make([]service.ReminderInput, 0, len(source.Reminders))
 	reminderRequests := make([]reminderRequest, 0, len(source.Reminders))
 	for _, reminder := range source.Reminders {
@@ -206,11 +227,11 @@ func (h *Handler) CloneSchedule(w http.ResponseWriter, r *http.Request) {
 	if !h.checkReminderChannel(w, r, userID, reminderRequests) {
 		return
 	}
-	created, err := h.svc.CreateSchedule(r.Context(), userID, service.CreateScheduleInput{
-		IdempotencyKey: key, Title: title, Description: description, Location: location,
+	created, err := h.svc.CloneSchedule(r.Context(), userID, sourceID, service.CreateScheduleInput{
+		Title: title, Description: description, Location: location,
 		StartAt: startAt, EndAt: endAt, AllDay: allDay, Timezone: timezone,
 		StartDate: startDate, EndDate: endDate, Status: "confirmed", Source: "manual", Reminders: reminderInputs,
-	})
+	}, key, requestHash)
 	if errors.Is(err, service.ErrAccountDeleted) {
 		writeError(w, http.StatusGone, "account has been deleted")
 		return

@@ -36,6 +36,7 @@ func Router(h *Handler, authMiddleware func(http.Handler) http.Handler) http.Han
 		r.Post("/{id}/reschedule", h.Reschedule)
 		r.Get("/", h.ListSchedules)
 		r.Get("/availability", h.Availability)
+		r.Get("/availability/week", h.WeekAvailability)
 		r.Get("/week-review", h.WeekReview)
 		r.Post("/extract", http.TimeoutHandler(http.HandlerFunc(h.ExtractSchedules), extractProcessingTimeout, `{"error":"extraction timed out"}`).ServeHTTP)
 		r.Post("/recurrence/preview", h.PreviewRecurrence)

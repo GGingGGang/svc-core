@@ -42,11 +42,20 @@ func parseBufferMinutes(value string) (int, bool) {
 }
 
 func parseAvailability(raw string) (availabilityWindow, error) {
-	var window availabilityWindow
 	query, err := url.ParseQuery(raw)
 	if err != nil {
-		return window, errors.New("invalid query encoding")
+		return availabilityWindow{}, errors.New("invalid query encoding")
 	}
+	window, err := availabilitySettings(query)
+	if err == nil {
+		err = window.resolveDate(window.Date)
+	}
+	return window, err
+}
+
+func availabilitySettings(query url.Values) (availabilityWindow, error) {
+	var window availabilityWindow
+	var err error
 	for _, key := range []string{"date", "timezone", "start_time", "end_time", "duration_minutes"} {
 		if len(query[key]) != 1 || query.Get(key) == "" {
 			return window, errors.New(key + " is required exactly once")
@@ -80,21 +89,27 @@ func parseAvailability(raw string) (availabilityWindow, error) {
 	if err != nil || window.Timezone == "Local" {
 		return window, errors.New("timezone must be an IANA timezone")
 	}
+	return window, nil
+}
+
+func (window *availabilityWindow) resolveDate(date string) error {
+	window.Date = date
+	var err error
 	const layout = "2006-01-02T15:04"
 	start, errStart := time.Parse(layout, window.Date+"T"+window.StartTime)
 	end, errEnd := time.Parse(layout, window.Date+"T"+window.EndTime)
 	if errStart != nil || errEnd != nil || start.Year() < 1000 || len(window.StartTime) != 5 || len(window.EndTime) != 5 || !start.Before(end) {
-		return window, errors.New("expected date YYYY-MM-DD and HH:MM times with start_time before end_time")
+		return errors.New("expected date YYYY-MM-DD and HH:MM times with start_time before end_time")
 	}
 	window.start, err = resolveWallTime(start, window.zone, "")
 	if err != nil {
-		return window, err
+		return err
 	}
 	window.end, err = resolveWallTime(end, window.zone, "")
 	if err == nil && !service.AvailabilityInRange(window.start, window.end, window.buffer()) {
-		return window, errors.New("search window falls outside the supported UTC date range")
+		return errors.New("search window falls outside the supported UTC date range")
 	}
-	return window, err
+	return err
 }
 
 func (window availabilityWindow) buffer() time.Duration {
@@ -143,23 +158,32 @@ func (h *Handler) Availability(w http.ResponseWriter, r *http.Request) {
 		writeMoveError(w, err)
 		return
 	}
-	if errors.Is(err, service.ErrAvailabilityLimit) {
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error(), "code": "availability_limit_exceeded"})
-		return
-	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to check availability")
+		writeAvailabilityError(w, err)
 		return
 	}
 	response := struct {
 		availabilityWindow
 		Slots []availabilitySlot `json:"slots"`
-	}{window, make([]availabilitySlot, 0, len(slots))}
+	}{window, window.formatSlots(slots)}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func writeAvailabilityError(w http.ResponseWriter, err error) {
+	if errors.Is(err, service.ErrAvailabilityLimit) {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error(), "code": "availability_limit_exceeded"})
+		return
+	}
+	writeError(w, http.StatusInternalServerError, "failed to check availability")
+}
+
+func (window availabilityWindow) formatSlots(slots []service.FreeSlot) []availabilitySlot {
+	formatted := make([]availabilitySlot, 0, len(slots))
 	for _, slot := range slots {
-		response.Slots = append(response.Slots, availabilitySlot{
+		formatted = append(formatted, availabilitySlot{
 			StartAt: slot.StartAt, EndAt: slot.EndAt, AvailableUntil: slot.AvailableUntil,
 			StartFold: availabilityFold(slot.StartAt, window.zone), EndFold: availabilityFold(slot.EndAt, window.zone),
 		})
 	}
-	writeJSON(w, http.StatusOK, response)
+	return formatted
 }

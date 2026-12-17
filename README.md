@@ -191,6 +191,7 @@ docker build --build-arg GIT_SHA=$(git rev-parse --short HEAD) -t core .
 | GET | `/schedules.ics?from=&to=` | Export up to 100 matching events with optional source and timezone |
 | GET | `/schedules/week-review` | Review seven local dates of schedule load and conflicts |
 | GET | `/schedules/availability` | Find free time on one local date |
+| GET | `/schedules/availability/week` | Find free time on selected weekdays over seven local dates |
 | POST | `/schedules/{id}/reschedule` | Move one confirmed timed event into a free slot |
 | GET | `/schedules/{id}` | Get one schedule (includes reminders) |
 | PATCH | `/schedules/{id}` | Partial update |
@@ -264,6 +265,26 @@ outside the window and across midnight. A 15-minute buffer after an event
 ending at 09:45 allows a 10:00 start. The buffer does not shrink the search
 window itself or extend an all-day event into adjacent dates.
 `available_until` already accounts for the gap before the next timed event.
+
+### Find openings on preferred weekdays
+
+`GET /schedules/availability/week?date=2026-10-01&timezone=Asia%2FSeoul&start_time=09%3A00&end_time=18%3A00&duration_minutes=60&buffer_minutes=15&weekdays=1,3,5`
+
+Use the same bearer token and daily search inputs. The optional buffer
+has the same meaning. Supply `weekdays` once as distinct comma-separated
+ISO numbers (Monday 1 through Sunday 7). Unknown, repeated or moving
+parameters return 400. The server scans seven local dates starting on
+`date`. It echoes sorted weekday numbers and returns only selected dates
+in calendar order. The example returns Friday October 2, Monday October 5
+and Wednesday October 7.
+
+Each item in `days` has a local `date` and the usual UTC `slots` array.
+A nonexistent or repeated local search boundary produces empty slots
+and a day-level `error` of `nonexistent_local_time` or `ambiguous_local_time`.
+Other dates are still searched. All queries share one read-only snapshot.
+A database failure or more than 1,000 matching blocks on any searched
+date fails the entire request. The latter returns 422 with
+`availability_limit_exceeded`.
 
 ### Move a schedule
 

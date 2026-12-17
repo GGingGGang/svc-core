@@ -55,16 +55,54 @@ func (s *Service) Availability(ctx context.Context, userID uuid.UUID, date, time
 		excludeID = idBytes(moving.ID)
 		original = schedule.StartAt
 	}
-	params := timedAvailabilityBounds(start, end, buffer)
+	return availabilityForDate(ctx, q, userID, AvailabilityDay{Date: date, Start: start, End: end}, duration, buffer, excludeID, original)
+}
+
+type AvailabilityDay struct {
+	Date       string
+	Start, End time.Time
+}
+
+// WeekAvailability reads only selected dates, with a per-date cap, from
+// the same snapshot. Never return a partial week after a failed query.
+func (s *Service) WeekAvailability(ctx context.Context, userID uuid.UUID, days []AvailabilityDay, duration, buffer time.Duration) (map[string][]FreeSlot, error) {
+	results := make(map[string][]FreeSlot, len(days))
+	if len(days) == 0 {
+		return results, nil
+	}
+	if len(days) > 7 {
+		return nil, ErrAvailabilityLimit
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	q := s.q.WithTx(tx)
+	for _, day := range days {
+		slots, err := availabilityForDate(ctx, q, userID, day, duration, buffer, nil, time.Time{})
+		if err != nil {
+			return nil, err
+		}
+		results[day.Date] = slots
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return results, nil
+}
+
+func availabilityForDate(ctx context.Context, q *repo.Queries, userID uuid.UUID, day AvailabilityDay, duration, buffer time.Duration, excludeID []byte, original time.Time) ([]FreeSlot, error) {
+	params := timedAvailabilityBounds(day.Start, day.End, buffer)
 	params.UserID = idBytes(userID)
 	params.ExcludeID = excludeID
-	params.FirstDate, params.LastDate = dateBound(date), dateBound(date)
+	params.FirstDate, params.LastDate = dateBound(day.Date), dateBound(day.Date)
 	params.Limit = maxAvailabilityBlocks + 1
 	blocks, err := q.ListAvailabilityBlocks(ctx, params)
 	if err != nil {
 		return nil, err
 	}
-	return freeSlotsWithBuffer(blocks, start, end, duration, original, buffer)
+	return freeSlotsWithBuffer(blocks, day.Start, day.End, duration, original, buffer)
 }
 
 // AvailabilityInRange includes the lookback for schedules with no explicit

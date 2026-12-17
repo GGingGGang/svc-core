@@ -173,14 +173,7 @@ paths:
                   slots:
                     type: array
                     items:
-                      type: object
-                      required: [start_at, end_at, available_until]
-                      properties:
-                        start_at: { type: string, format: date-time }
-                        end_at: { type: string, format: date-time }
-                        available_until: { type: string, format: date-time }
-                        start_fold: { type: string, enum: [earlier, later] }
-                        end_fold: { type: string, enum: [earlier, later] }
+                      $ref: "#/components/schemas/AvailabilitySlot"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -199,6 +192,105 @@ paths:
                 properties:
                   error: { type: string }
                   code: { type: string, enum: [ambiguous_local_time, nonexistent_local_time, availability_limit_exceeded, move_not_supported] }
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /schedules/availability/week:
+    get:
+      tags: [Schedules]
+      summary: Find openings on preferred weekdays over seven local dates
+      description: >-
+        Starts on date, inclusive. Uses daily availability rules for confirmed
+        timed and all-day events, elapsed durations, missing ends and buffers.
+        Only selected dates are returned, in calendar order. Skipped or repeated
+        local search boundaries yield an empty slots array and error for that day.
+        Unknown parameters, moving parameters and repeated keys are rejected.
+      parameters:
+        - name: date
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: timezone
+          in: query
+          required: true
+          schema: { type: string, example: Asia/Seoul }
+        - name: start_time
+          in: query
+          required: true
+          schema: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', example: "09:00" }
+        - name: end_time
+          in: query
+          required: true
+          description: Later than start_time on each selected local date.
+          schema: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', example: "18:00" }
+        - name: duration_minutes
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1, maximum: 720 }
+        - name: buffer_minutes
+          in: query
+          schema: { type: integer, minimum: 0, maximum: 120, default: 0 }
+        - name: weekdays
+          in: query
+          required: true
+          description: Comma-separated ISO weekdays from Monday (1) to Sunday (7).
+          style: form
+          explode: false
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 7
+            uniqueItems: true
+            items: { type: integer, minimum: 1, maximum: 7 }
+            example: [1, 2, 3, 4, 5]
+      responses:
+        "200":
+          description: Search settings and one entry per selected weekday.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [date, timezone, start_time, end_time, duration_minutes, weekdays, days]
+                properties:
+                  date: { type: string, format: date }
+                  timezone: { type: string }
+                  start_time: { type: string }
+                  end_time: { type: string }
+                  duration_minutes: { type: integer }
+                  buffer_minutes:
+                    type: integer
+                    description: Echoed only when supplied, including zero.
+                  weekdays:
+                    type: array
+                    description: Selected ISO weekdays in numeric order.
+                    items: { type: integer, minimum: 1, maximum: 7 }
+                  days:
+                    type: array
+                    minItems: 1
+                    maxItems: 7
+                    items:
+                      type: object
+                      required: [date, slots]
+                      properties:
+                        date: { type: string, format: date }
+                        error: { type: string, enum: [nonexistent_local_time, ambiguous_local_time] }
+                        slots:
+                          type: array
+                          items:
+                            $ref: "#/components/schemas/AvailabilitySlot"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          description: A selected date exceeds 1000 confirmed blocks. No partial results.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, code]
+                properties:
+                  error: { type: string }
+                  code: { type: string, enum: [availability_limit_exceeded] }
         "500":
           $ref: "#/components/responses/InternalError"
   /schedules.ics:
@@ -1288,6 +1380,16 @@ components:
             $ref: "#/components/schemas/Error"
 
   schemas:
+    AvailabilitySlot:
+      type: object
+      required: [start_at, end_at, available_until]
+      properties:
+        start_at: { type: string, format: date-time }
+        end_at: { type: string, format: date-time }
+        available_until: { type: string, format: date-time }
+        start_fold: { type: string, enum: [earlier, later] }
+        end_fold: { type: string, enum: [earlier, later] }
+
     ServiceStatus:
       type: object
       required: [schedules, followup]

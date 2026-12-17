@@ -21,6 +21,10 @@ func resolveLocalDateTime(value, timezone, fold string) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
+	return resolveWallTime(wall, zone, fold)
+}
+
+func localCandidates(wall time.Time, zone *time.Location) []time.Time {
 	y, month, day := wall.Date()
 	hour, minute, second := wall.Clock()
 	wall = time.Date(y, month, day, hour, minute, second, 0, time.UTC)
@@ -41,6 +45,11 @@ func resolveLocalDateTime(value, timezone, fold string) (time.Time, error) {
 		}
 	}
 	sort.Slice(candidates, func(i, j int) bool { return candidates[i].Before(candidates[j]) })
+	return candidates
+}
+
+func resolveWallTime(wall time.Time, zone *time.Location, fold string) (time.Time, error) {
+	candidates := localCandidates(wall, zone)
 	switch len(candidates) {
 	case 0:
 		return time.Time{}, errNonexistentLocalTime

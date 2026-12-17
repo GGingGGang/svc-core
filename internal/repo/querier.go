@@ -17,6 +17,7 @@ type Querier interface {
 	DeleteSchedulesByIDs(ctx context.Context, arg DeleteSchedulesByIDsParams) (int64, error)
 	GetSchedule(ctx context.Context, arg GetScheduleParams) (*Schedule, error)
 	GetScheduleOccurrence(ctx context.Context, arg GetScheduleOccurrenceParams) (*GetScheduleOccurrenceRow, error)
+	ListAvailabilityBlocks(ctx context.Context, arg ListAvailabilityBlocksParams) ([]*ListAvailabilityBlocksRow, error)
 	ListReminders(ctx context.Context, scheduleID []byte) ([]*ScheduleReminder, error)
 	ListScheduleIDsByIDs(ctx context.Context, arg ListScheduleIDsByIDsParams) ([][]byte, error)
 	ListSchedules(ctx context.Context, arg ListSchedulesParams) ([]*Schedule, error)

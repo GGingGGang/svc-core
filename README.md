@@ -189,6 +189,7 @@ docker build --build-arg GIT_SHA=$(git rev-parse --short HEAD) -t core .
 | POST | `/schedules` | Create a schedule (optionally with `reminders`) |
 | GET | `/schedules?from=&to=` | List overlapping schedules with optional status, q, source, timezone, limit and cursor |
 | GET | `/schedules.ics?from=&to=` | Export up to 100 matching events with optional source and timezone |
+| GET | `/schedules/availability` | Find free time on one local date |
 | GET | `/schedules/{id}` | Get one schedule (includes reminders) |
 | PATCH | `/schedules/{id}` | Partial update |
 | DELETE | `/schedules/{id}` | Hard delete → 204 |
@@ -206,6 +207,30 @@ for 24 hours, including after the schedule is deleted; changing content with
 the same key returns `409`. Send a new key for a genuinely new save. Omitting
 the header preserves legacy behavior. The header name and 24-hour window are
 the current D00 contract assumption pending shared sign-off.
+
+### Find free time
+
+`GET /schedules/availability?date=2026-10-01&timezone=Asia%2FSeoul&start_time=09%3A00&end_time=18%3A00&duration_minutes=60`
+
+Use a bearer token. Supply each parameter once. Use an IANA timezone, a
+calendar date (past dates are allowed), and two increasing HH:MM times
+on that date, from 00:00 to 23:59. Duration is 1–720 elapsed minutes.
+The response echoes the five inputs and includes a `slots` array, empty
+if nothing fits. Each free interval offers one earliest whole-minute start
+and its end as UTC `start_at` and `end_at`. UTC `available_until` marks
+the exact free interval boundary. Ambiguous local results include
+`start_fold` or `end_fold` as `earlier` or `later`.
+
+Only your confirmed schedules block time, across all sources and regardless
+of list filters. All-day schedules use fixed calendar dates with exclusive
+end dates. Events without an end block 30 minutes from their start, even
+across midnight. Overlaps merge and adjacent appointments can touch.
+Results are a snapshot. This endpoint neither creates nor reserves a slot.
+
+Invalid or repeated required inputs return 400. A skipped or repeated search
+boundary returns 422 with code `nonexistent_local_time` or `ambiguous_local_time`.
+More than 1,000 matching schedules return 422 with code
+`availability_limit_exceeded`. Narrow the search hours and retry.
 
 ### Filter schedules by source
 

@@ -15,6 +15,17 @@ WHERE user_id = ?
   AND (sqlc.narg('status') IS NULL OR status = sqlc.narg('status'))
 ORDER BY start_at ASC, id ASC;
 
+-- name: ListAvailabilityBlocks :many
+SELECT start_at, end_at, all_day
+FROM schedules
+WHERE user_id = ? AND status = 'confirmed'
+  AND ((all_day = 1 AND start_date <= sqlc.arg('display_date') AND end_date > sqlc.arg('display_date'))
+    OR (all_day = 0 AND start_at < sqlc.arg('window_end')
+        AND (end_at > sqlc.arg('window_start')
+          OR (end_at IS NULL AND start_at > sqlc.arg('open_after')))))
+ORDER BY start_at ASC
+LIMIT ?;
+
 -- name: ListSchedulesPage :many
 SELECT *
 FROM schedules

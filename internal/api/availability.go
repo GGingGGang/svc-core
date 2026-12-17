@@ -1,0 +1,123 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	authmw "github.com/GGingGGang/svc-core/internal/middleware"
+	"github.com/GGingGGang/svc-core/internal/service"
+)
+
+type availabilityWindow struct {
+	Date            string `json:"date"`
+	Timezone        string `json:"timezone"`
+	StartTime       string `json:"start_time"`
+	EndTime         string `json:"end_time"`
+	DurationMinutes int    `json:"duration_minutes"`
+
+	zone       *time.Location
+	start, end time.Time
+}
+
+type availabilitySlot struct {
+	StartAt        time.Time `json:"start_at"`
+	EndAt          time.Time `json:"end_at"`
+	AvailableUntil time.Time `json:"available_until"`
+	StartFold      string    `json:"start_fold,omitempty"`
+	EndFold        string    `json:"end_fold,omitempty"`
+}
+
+func parseAvailability(raw string) (availabilityWindow, error) {
+	var window availabilityWindow
+	query, err := url.ParseQuery(raw)
+	if err != nil {
+		return window, errors.New("invalid query encoding")
+	}
+	for _, key := range []string{"date", "timezone", "start_time", "end_time", "duration_minutes"} {
+		if len(query[key]) != 1 || query.Get(key) == "" {
+			return window, errors.New(key + " is required exactly once")
+		}
+	}
+	window.Date, window.Timezone = query.Get("date"), query.Get("timezone")
+	window.StartTime, window.EndTime = query.Get("start_time"), query.Get("end_time")
+	minutes := query.Get("duration_minutes")
+	window.DurationMinutes, err = strconv.Atoi(minutes)
+	if err != nil || strings.Trim(minutes, "0123456789") != "" || window.DurationMinutes < 1 || window.DurationMinutes > 720 {
+		return window, errors.New("duration_minutes must be an integer between 1 and 720")
+	}
+	window.zone, err = time.LoadLocation(window.Timezone)
+	if err != nil || window.Timezone == "Local" {
+		return window, errors.New("timezone must be an IANA timezone")
+	}
+	const layout = "2006-01-02T15:04"
+	start, errStart := time.Parse(layout, window.Date+"T"+window.StartTime)
+	end, errEnd := time.Parse(layout, window.Date+"T"+window.EndTime)
+	if errStart != nil || errEnd != nil || start.Year() < 1000 || len(window.StartTime) != 5 || len(window.EndTime) != 5 || !start.Before(end) {
+		return window, errors.New("expected date YYYY-MM-DD and HH:MM times with start_time before end_time")
+	}
+	window.start, err = resolveWallTime(start, window.zone, "")
+	if err != nil {
+		return window, err
+	}
+	window.end, err = resolveWallTime(end, window.zone, "")
+	if err == nil && (window.start.Year() < 1000 || window.end.Year() > 9999) {
+		return window, errors.New("search window falls outside the supported UTC date range")
+	}
+	return window, err
+}
+
+func availabilityFold(at time.Time, zone *time.Location) string {
+	candidates := localCandidates(at.In(zone), zone)
+	if len(candidates) < 2 {
+		return ""
+	}
+	if at.Equal(candidates[0]) {
+		return "earlier"
+	}
+	return "later"
+}
+
+func (h *Handler) Availability(w http.ResponseWriter, r *http.Request) {
+	userID, ok := authmw.UserID(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	window, err := parseAvailability(r.URL.RawQuery)
+	if err != nil {
+		switch err {
+		case errNonexistentLocalTime:
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error(), "code": "nonexistent_local_time"})
+		case errAmbiguousLocalTime:
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "choose search hours outside the repeated local time", "code": "ambiguous_local_time"})
+		default:
+			writeError(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+	slots, err := h.svc.Availability(r.Context(), userID, window.Date, window.start, window.end, time.Duration(window.DurationMinutes)*time.Minute)
+	if errors.Is(err, service.ErrAvailabilityLimit) {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error(), "code": "availability_limit_exceeded"})
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to check availability")
+		return
+	}
+	response := struct {
+		availabilityWindow
+		Slots []availabilitySlot `json:"slots"`
+	}{window, make([]availabilitySlot, 0, len(slots))}
+	for _, slot := range slots {
+		response.Slots = append(response.Slots, availabilitySlot{
+			StartAt: slot.StartAt, EndAt: slot.EndAt, AvailableUntil: slot.AvailableUntil,
+			StartFold: availabilityFold(slot.StartAt, window.zone), EndFold: availabilityFold(slot.EndAt, window.zone),
+		})
+	}
+	writeJSON(w, http.StatusOK, response)
+}

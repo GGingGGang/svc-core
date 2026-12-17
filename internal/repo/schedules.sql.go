@@ -230,6 +230,64 @@ func (q *Queries) GetSchedule(ctx context.Context, arg GetScheduleParams) (*Sche
 	return &i, err
 }
 
+const listAvailabilityBlocks = `-- name: ListAvailabilityBlocks :many
+SELECT start_at, end_at, all_day
+FROM schedules
+WHERE user_id = ? AND status = 'confirmed'
+  AND ((all_day = 1 AND start_date <= ? AND end_date > ?)
+    OR (all_day = 0 AND start_at < ?
+        AND (end_at > ?
+          OR (end_at IS NULL AND start_at > ?))))
+ORDER BY start_at ASC
+LIMIT ?
+`
+
+type ListAvailabilityBlocksParams struct {
+	UserID      []byte       `json:"user_id"`
+	DisplayDate sql.NullTime `json:"display_date"`
+	WindowEnd   time.Time    `json:"window_end"`
+	WindowStart sql.NullTime `json:"window_start"`
+	OpenAfter   time.Time    `json:"open_after"`
+	Limit       int32        `json:"limit"`
+}
+
+type ListAvailabilityBlocksRow struct {
+	StartAt time.Time    `json:"start_at"`
+	EndAt   sql.NullTime `json:"end_at"`
+	AllDay  bool         `json:"all_day"`
+}
+
+func (q *Queries) ListAvailabilityBlocks(ctx context.Context, arg ListAvailabilityBlocksParams) ([]*ListAvailabilityBlocksRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAvailabilityBlocks,
+		arg.UserID,
+		arg.DisplayDate,
+		arg.DisplayDate,
+		arg.WindowEnd,
+		arg.WindowStart,
+		arg.OpenAfter,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*ListAvailabilityBlocksRow{}
+	for rows.Next() {
+		var i ListAvailabilityBlocksRow
+		if err := rows.Scan(&i.StartAt, &i.EndAt, &i.AllDay); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReminders = `-- name: ListReminders :many
 SELECT id, schedule_id, minutes_before, channel, created_at FROM schedule_reminders
 WHERE schedule_id = ?

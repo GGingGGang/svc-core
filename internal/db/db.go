@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
@@ -42,6 +43,8 @@ func dsn(cfg config.Config, multiStatements bool) string {
 	if cfg.DBTLS {
 		tls = "skip-verify"
 	}
-	return fmt.Sprintf("%s:%s@tcp(%s:%s)/%s?parseTime=true&loc=UTC&tls=%s&multiStatements=%t",
-		cfg.DBUser, cfg.DBPassword, cfg.DBHost, cfg.DBPort, cfg.DBName, tls, multiStatements)
+	// loc selects how the driver decodes clock values. MySQL also needs a UTC
+	// session for TIMESTAMP conversions and CURRENT_TIMESTAMP defaults.
+	return fmt.Sprintf("%s:%s@tcp(%s:%s)/%s?parseTime=true&loc=UTC&time_zone=%s&tls=%s&multiStatements=%t",
+		cfg.DBUser, cfg.DBPassword, cfg.DBHost, cfg.DBPort, cfg.DBName, url.QueryEscape("'+00:00'"), tls, multiStatements)
 }

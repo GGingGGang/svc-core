@@ -57,8 +57,10 @@ func Enqueue(ctx context.Context, tx *sql.Tx, subject string, scheduleID uuid.UU
 	if err != nil {
 		return fmt.Errorf("marshal outbox headers: %w", err)
 	}
+	// available_at is a DATETIME. Its CURRENT_TIMESTAMP default uses the
+	// session time zone, whereas claim and retry always compare UTC values.
 	_, err = tx.ExecContext(ctx, `INSERT INTO event_outbox
- (id, subject, schedule_id, occurred_at, payload, headers) VALUES (?, ?, ?, ?, ?, ?)`,
+ (id, subject, schedule_id, occurred_at, payload, headers, available_at) VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))`,
 		id[:], subject, scheduleID[:], occurredAt.UTC(), data, headerData)
 	if err != nil {
 		return fmt.Errorf("insert event outbox: %w", err)

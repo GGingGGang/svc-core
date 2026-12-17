@@ -46,6 +46,13 @@ func TestSchedulesPublishDomainEvents(t *testing.T) {
 	srv, jwks, db := setupServerWithPublisherWorker(t, pub, nil, false)
 	client := srv.Client()
 
+	// Use one non-UTC session throughout the test. A connection's loc=UTC
+	// only affects decoding. It does not change MySQL's CURRENT_TIMESTAMP.
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	_, err = db.ExecContext(ctx, "SET SESSION time_zone = '+09:00'")
+	require.NoError(t, err)
+
 	userID := uuid.New().String()
 	token := jwks.mint(t, userID, time.Hour)
 

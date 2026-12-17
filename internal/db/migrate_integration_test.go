@@ -44,6 +44,18 @@ func TestMigrateUpFromVersionOne(t *testing.T) {
 	require.NoError(t, MigrateUp(ctx, cfg), "v1 deployment must apply all pending migrations")
 	require.NoError(t, CheckReady(ctx, sqlDB))
 	require.NoError(t, MigrateUp(ctx, cfg), "repeat startup must be idempotent")
+	pool, err := Connect(ctx, cfg)
+	require.NoError(t, err)
+	defer pool.Close()
+	// Hold both connections so the pool must initialize a second physical session.
+	for range 2 {
+		conn, err := pool.Conn(ctx)
+		require.NoError(t, err)
+		defer conn.Close()
+		var zone string
+		require.NoError(t, conn.QueryRowContext(ctx, "SELECT @@session.time_zone").Scan(&zone))
+		require.Equal(t, "+00:00", zone)
+	}
 	var version int
 	var dirty bool
 	require.NoError(t, sqlDB.QueryRowContext(ctx, "SELECT version, dirty FROM schema_migrations").Scan(&version, &dirty))

@@ -1,0 +1,45 @@
+package service
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestMoveDetails(t *testing.T) {
+	start := time.Date(2026, 3, 8, 6, 30, 0, 0, time.UTC)
+	item := Schedule{StartAt: start, Status: "confirmed"}
+	duration, zone, err := moveDetails(&item)
+	require.NoError(t, err)
+	require.Equal(t, 30*time.Minute, duration)
+	require.Equal(t, time.UTC, zone)
+	item.Timezone = "America/New_York"
+	end := start.Add(time.Hour)
+	item.EndAt = &end
+	duration, zone, err = moveDetails(&item)
+	require.NoError(t, err)
+	require.Equal(t, time.Hour, duration)
+	require.Equal(t, 1, start.In(zone).Hour())
+	require.Equal(t, 3, end.In(zone).Hour())
+	for _, invalid := range []Schedule{{Status: "tentative"}, {Status: "cancelled"}, {Status: "confirmed", AllDay: true}, {Status: "confirmed", Timezone: "Bad/zone"}} {
+		_, _, err := moveDetails(&invalid)
+		require.ErrorIs(t, err, ErrMoveNotSupported)
+	}
+	for _, length := range []time.Duration{0, time.Second, 90 * time.Second, 721 * time.Minute} {
+		end = start.Add(length)
+		_, _, err := moveDetails(&item)
+		require.ErrorIs(t, err, ErrMoveNotSupported)
+	}
+}
+
+func TestMovePreservesGapButSkipsOriginalStart(t *testing.T) {
+	start := time.Date(2030, 1, 1, 9, 0, 0, 0, time.UTC)
+	until := start.Add(3 * time.Hour)
+	got, err := freeSlotsForMove(nil, start, until, time.Hour, start)
+	require.NoError(t, err)
+	require.Equal(t, []FreeSlot{{start.Add(time.Minute), start.Add(61 * time.Minute), until}}, got)
+	got, err = freeSlotsForMove(nil, start, start.Add(time.Hour), time.Hour, start)
+	require.NoError(t, err)
+	require.Empty(t, got)
+}

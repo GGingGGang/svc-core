@@ -534,6 +534,10 @@ func (s *Service) UpdateSchedule(ctx context.Context, userID, id uuid.UUID, patc
 	if patch.Scope != "" && patch.Scope != "this" {
 		return nil, ErrInvalidSchedule
 	}
+	return s.updateOne(ctx, userID, id, patch, "update", key, requestHash)
+}
+
+func (s *Service) updateOne(ctx context.Context, userID, id uuid.UUID, patch SchedulePatch, operation, key string, requestHash [32]byte) (*Schedule, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -542,8 +546,13 @@ func (s *Service) UpdateSchedule(ctx context.Context, userID, id uuid.UUID, patc
 	if err := ensureAccountNotDeleted(ctx, tx, userID); err != nil {
 		return nil, err
 	}
+	if operation == moveOperation {
+		if err := lockMoveOwner(ctx, tx, userID); err != nil {
+			return nil, err
+		}
+	}
 	if key != "" {
-		response, replay, err := claimScheduleMutation(ctx, tx, userID, id, "update", key, requestHash)
+		response, replay, err := claimScheduleMutation(ctx, tx, userID, id, operation, key, requestHash)
 		if err != nil {
 			return nil, err
 		}
@@ -572,6 +581,13 @@ func (s *Service) UpdateSchedule(ctx context.Context, userID, id uuid.UUID, patc
 	}
 	if err := ensureRecurringOccurrenceIsFuture(ctx, tx, userID, id); err != nil {
 		return nil, err
+	}
+	if operation == moveOperation {
+		end, err := checkMove(ctx, q, before, *patch.StartAt)
+		if err != nil {
+			return nil, err
+		}
+		patch.EndAt = &end
 	}
 	fields := ScheduleFields{Title: before.Title, Description: before.Description, Location: before.Location, StartAt: before.StartAt, EndAt: before.EndAt, AllDay: before.AllDay, Timezone: before.Timezone, StartDate: before.StartDate, EndDate: before.EndDate, Status: before.Status}
 	if patch.Title != nil {
@@ -667,7 +683,12 @@ func (s *Service) UpdateSchedule(ctx context.Context, userID, id uuid.UUID, patc
 		if err != nil {
 			return nil, err
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE schedule_mutation_requests SET response_json = ? WHERE user_id = ? AND operation = 'update' AND idempotency_key = ?", response, idBytes(userID), key); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE schedule_mutation_requests SET response_json = ? WHERE user_id = ? AND operation = ? AND idempotency_key = ?", response, idBytes(userID), operation, key); err != nil {
+			return nil, err
+		}
+	}
+	if operation == moveOperation {
+		if err := clearMoveLock(ctx, tx, userID); err != nil {
 			return nil, err
 		}
 	}

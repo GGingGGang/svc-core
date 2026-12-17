@@ -33,6 +33,7 @@ func Router(h *Handler, authMiddleware func(http.Handler) http.Handler) http.Han
 
 		r.Post("/", h.CreateSchedule)
 		r.Post("/{id}/clone", h.CloneSchedule)
+		r.Post("/{id}/reschedule", h.Reschedule)
 		r.Get("/", h.ListSchedules)
 		r.Get("/availability", h.Availability)
 		r.Get("/week-review", h.WeekReview)

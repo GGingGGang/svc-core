@@ -110,7 +110,10 @@ paths:
         its earliest whole-minute start that fits the elapsed duration. Endpoints
         can touch. Times in the response slots are UTC, and available_until is
         the exclusive end of the free interval. Folds disambiguate repeated
-        local times. No reservation is made.
+        local times. No reservation is made. For a move, supply both moving
+        parameters with the schedule's own timezone and elapsed duration.
+        That event is excluded before limiting, and a suggestion matching
+        its current start advances by one minute if the duration still fits.
       parameters:
         - name: date
           in: query
@@ -133,6 +136,12 @@ paths:
           in: query
           required: true
           schema: { type: integer, minimum: 1, maximum: 720 }
+        - name: moving_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: moving_revision
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
       responses:
         "200":
           description: Search inputs and chronologically ordered slots, possibly empty.
@@ -147,6 +156,8 @@ paths:
                   start_time: { type: string }
                   end_time: { type: string }
                   duration_minutes: { type: integer }
+                  moving_id: { type: string, format: uuid }
+                  moving_revision: { type: integer, format: int64 }
                   slots:
                     type: array
                     items:
@@ -162,8 +173,12 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "412":
+          description: Moving revision is stale.
         "422":
-          description: Invalid local boundary or more than 1000 overlapping confirmed schedules.
+          description: Invalid local boundary, unsupported move or over 1000 overlapping confirmed schedules.
           content:
             application/json:
               schema:
@@ -171,7 +186,7 @@ paths:
                 required: [error, code]
                 properties:
                   error: { type: string }
-                  code: { type: string, enum: [ambiguous_local_time, nonexistent_local_time, availability_limit_exceeded] }
+                  code: { type: string, enum: [ambiguous_local_time, nonexistent_local_time, availability_limit_exceeded, move_not_supported] }
         "500":
           $ref: "#/components/responses/InternalError"
   /schedules.ics:
@@ -955,6 +970,85 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /schedules/{id}/reschedule:
+    post:
+      tags: [Schedules]
+      summary: Move a confirmed timed schedule after checking the slot again
+      description: >-
+        Moves only the selected occurrence. Retains timezone, reminders and
+        elapsed duration (1 to 720 whole minutes). A missing end blocks
+        30 minutes and remains null. Started recurring occurrences cannot
+        move. The original key, ETag and destination replay a committed move
+        for 24 hours independently of ordinary PATCH requests.
+      parameters:
+        - $ref: "#/components/parameters/ScheduleId"
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string, example: '"1"' }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [start_at]
+              properties:
+                start_at:
+                  type: string
+                  format: date-time
+                  description: UTC with Z suffix, zero seconds and zero fractional seconds.
+                  example: "2032-01-01T10:00:00Z"
+      responses:
+        "200":
+          description: Updated schedule or committed replay.
+          headers:
+            ETag:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Schedule"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The slot is occupied or the key has different input.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, code]
+                properties:
+                  error: { type: string }
+                  code: { type: string, enum: [slot_unavailable, idempotency_conflict] }
+        "410":
+          description: Account deleted.
+        "412":
+          description: Schedule revision changed.
+        "422":
+          description: Unsupported schedule or unchanged start.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, code]
+                properties:
+                  error: { type: string }
+                  code: { type: string, enum: [move_not_supported, move_unchanged] }
+        "428":
+          description: Strong If-Match is missing or invalid.
         "500":
           $ref: "#/components/responses/InternalError"
 

@@ -234,6 +234,7 @@ const listAvailabilityBlocks = `-- name: ListAvailabilityBlocks :many
 SELECT start_at, end_at, all_day
 FROM schedules
 WHERE user_id = ? AND status = 'confirmed'
+  AND (? IS NULL OR id <> ?)
   AND ((all_day = 1 AND start_date <= ? AND end_date > ?)
     OR (all_day = 0 AND start_at < ?
         AND (end_at > ?
@@ -244,7 +245,9 @@ LIMIT ?
 
 type ListAvailabilityBlocksParams struct {
 	UserID      []byte       `json:"user_id"`
-	DisplayDate sql.NullTime `json:"display_date"`
+	ExcludeID   []byte       `json:"exclude_id"`
+	LastDate    sql.NullTime `json:"last_date"`
+	FirstDate   sql.NullTime `json:"first_date"`
 	WindowEnd   time.Time    `json:"window_end"`
 	WindowStart sql.NullTime `json:"window_start"`
 	OpenAfter   time.Time    `json:"open_after"`
@@ -260,8 +263,10 @@ type ListAvailabilityBlocksRow struct {
 func (q *Queries) ListAvailabilityBlocks(ctx context.Context, arg ListAvailabilityBlocksParams) ([]*ListAvailabilityBlocksRow, error) {
 	rows, err := q.db.QueryContext(ctx, listAvailabilityBlocks,
 		arg.UserID,
-		arg.DisplayDate,
-		arg.DisplayDate,
+		arg.ExcludeID,
+		arg.ExcludeID,
+		arg.LastDate,
+		arg.FirstDate,
 		arg.WindowEnd,
 		arg.WindowStart,
 		arg.OpenAfter,

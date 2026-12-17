@@ -191,6 +191,7 @@ docker build --build-arg GIT_SHA=$(git rev-parse --short HEAD) -t core .
 | GET | `/schedules.ics?from=&to=` | Export up to 100 matching events with optional source and timezone |
 | GET | `/schedules/week-review` | Review seven local dates of schedule load and conflicts |
 | GET | `/schedules/availability` | Find free time on one local date |
+| POST | `/schedules/{id}/reschedule` | Move one confirmed timed event into a free slot |
 | GET | `/schedules/{id}` | Get one schedule (includes reminders) |
 | PATCH | `/schedules/{id}` | Partial update |
 | DELETE | `/schedules/{id}` | Hard delete → 204 |
@@ -255,6 +256,32 @@ Invalid or repeated required inputs return 400. A skipped or repeated search
 boundary returns 422 with code `nonexistent_local_time` or `ambiguous_local_time`.
 More than 1,000 matching schedules return 422 with code
 `availability_limit_exceeded`. Narrow the search hours and retry.
+
+### Move a schedule
+
+Add both `moving_id` (UUID) and `moving_revision` (positive integer) to
+the availability query. Match the event's timezone and elapsed duration
+in minutes. A missing end uses 30 minutes. The server checks ownership
+and revision and excludes that event before applying the result limit.
+It echoes the lowercase ID and numeric revision. If the earliest suggestion
+is unchanged, it tries the next minute in the same opening.
+
+To accept a suggestion, send `POST /schedules/{id}/reschedule` with the
+bearer token, the original strong `If-Match` ETag, a fresh `Idempotency-Key`
+and only the UTC start, for example `{"start_at":"2032-01-01T10:00:00Z"}`.
+Use whole minutes and the Z suffix. A move preserves elapsed duration,
+timezone, reminders and other fields. A missing end stays null. Only the
+selected occurrence moves. Already started recurring occurrences, all-day,
+cancelled, tentative and non-integral or out-of-range (1–720 minutes)
+durations are ineligible.
+
+The transaction checks for conflicts again, including all-day blocks
+across midnight. A newly occupied slot returns 409 `slot_unavailable`.
+A stale revision returns 412. An unchanged start or unsupported move
+returns 422. Success returns the schedule and updated ETag. Retry the
+same request with the same key and original ETag within 24 hours to replay
+the original result. Reusing the key for another move returns 409.
+Normal creates and edits retain their existing overlap policy.
 
 ### Filter schedules by source
 

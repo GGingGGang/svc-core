@@ -10,6 +10,7 @@ import (
 
 	authmw "github.com/GGingGGang/svc-core/internal/middleware"
 	"github.com/GGingGGang/svc-core/internal/service"
+	"github.com/google/uuid"
 )
 
 type availabilityWindow struct {
@@ -18,6 +19,9 @@ type availabilityWindow struct {
 	StartTime       string `json:"start_time"`
 	EndTime         string `json:"end_time"`
 	DurationMinutes int    `json:"duration_minutes"`
+
+	MovingID       *uuid.UUID `json:"moving_id,omitempty"`
+	MovingRevision int64      `json:"moving_revision,omitempty"`
 
 	zone       *time.Location
 	start, end time.Time
@@ -41,6 +45,16 @@ func parseAvailability(raw string) (availabilityWindow, error) {
 		if len(query[key]) != 1 || query.Get(key) == "" {
 			return window, errors.New(key + " is required exactly once")
 		}
+	}
+	if query.Has("moving_id") || query.Has("moving_revision") {
+		idText, revisionText := query.Get("moving_id"), query.Get("moving_revision")
+		id, idErr := uuid.Parse(idText)
+		revision, revisionErr := strconv.ParseInt(revisionText, 10, 64)
+		if len(query["moving_id"]) != 1 || len(query["moving_revision"]) != 1 || idErr != nil || len(idText) != 36 || revisionErr != nil || revision < 1 || strings.Trim(revisionText, "0123456789") != "" {
+			return window, errors.New("moving_id and moving_revision must be one UUID and one positive revision")
+		}
+		window.MovingID = &id
+		window.MovingRevision = revision
 	}
 	window.Date, window.Timezone = query.Get("date"), query.Get("timezone")
 	window.StartTime, window.EndTime = query.Get("start_time"), query.Get("end_time")
@@ -100,7 +114,15 @@ func (h *Handler) Availability(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	slots, err := h.svc.Availability(r.Context(), userID, window.Date, window.start, window.end, time.Duration(window.DurationMinutes)*time.Minute)
+	var moving *service.MoveTarget
+	if window.MovingID != nil {
+		moving = &service.MoveTarget{ID: *window.MovingID, Revision: window.MovingRevision}
+	}
+	slots, err := h.svc.Availability(r.Context(), userID, window.Date, window.Timezone, window.start, window.end, time.Duration(window.DurationMinutes)*time.Minute, moving)
+	if moving != nil && err != nil {
+		writeMoveError(w, err)
+		return
+	}
 	if errors.Is(err, service.ErrAvailabilityLimit) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error(), "code": "availability_limit_exceeded"})
 		return

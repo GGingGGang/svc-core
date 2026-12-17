@@ -315,6 +315,9 @@ paths:
         "200":
           description: >-
             ICS calendar, with X-Event-Count and a 100-event maximum.
+            Timed intervals use whole UTC seconds. Positive intervals that
+            collapse to one timestamp extend to the next second, or start
+            one second earlier at the last second of year 9999.
             Only filtered exports include X-PLANNED-SOURCE at calendar level
             before any events. Its value matches the requested source even
             if the result is empty.
@@ -1618,7 +1621,9 @@ components:
         Only supplied properties are applied. Local timestamps require a
         timed result. Set all_day to false when converting an all-day schedule
         to a timed one. Date overrides require both dates and timezone, and
-        cannot be combined with local timestamps.
+        cannot be combined with local timestamps. If an existing schedule
+        remains all-day, supplying start_at or end_at (including a null end_at)
+        without the date pair returns 400.
       properties:
         title:
           type: string

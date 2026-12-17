@@ -81,9 +81,22 @@ func schedulesCalendar(schedules []*service.Schedule, source string) string {
 		if schedule.AllDay && schedule.StartDate != nil && schedule.EndDate != nil {
 			lines = append(lines, "DTSTART;VALUE=DATE:"+strings.ReplaceAll(*schedule.StartDate, "-", ""), "DTEND;VALUE=DATE:"+strings.ReplaceAll(*schedule.EndDate, "-", ""))
 		} else {
-			lines = append(lines, "DTSTART:"+schedule.StartAt.UTC().Format("20060102T150405Z"))
+			start := schedule.StartAt.UTC().Truncate(time.Second)
+			var end time.Time
 			if schedule.EndAt != nil {
-				lines = append(lines, "DTEND:"+schedule.EndAt.UTC().Format("20060102T150405Z"))
+				end = schedule.EndAt.UTC().Truncate(time.Second)
+				// ICS has whole-second precision and requires DTEND > DTSTART.
+				if end.Equal(start) && schedule.EndAt.After(schedule.StartAt) {
+					if next := end.Add(time.Second); next.Year() <= 9999 {
+						end = next
+					} else {
+						start = start.Add(-time.Second)
+					}
+				}
+			}
+			lines = append(lines, "DTSTART:"+start.Format("20060102T150405Z"))
+			if schedule.EndAt != nil {
+				lines = append(lines, "DTEND:"+end.Format("20060102T150405Z"))
 			}
 		}
 		lines = append(lines, "SUMMARY:"+escapeICS(schedule.Title))

@@ -11,6 +11,10 @@ manual runbook, not an automated test — see [`E2E.md`](./E2E.md).
 dependency's own go.mod requires it. Application code has no 1.24+/1.25+
 language-feature dependency — the bump only affects the build image.)
 
+## Planned 2026.12.18.2
+
+To reschedule an existing all-day event, send both dates and its timezone. A time-only edit that keeps the event all-day now returns 400 without changing its revision. ICS export preserves positive sub-second durations as at least one second.
+
 ## Planned 2026.12.18.1
 
 - Find free time across seven local dates with weekday and buffer filters. All-day creates and edits reject local clock fields that would otherwise be discarded.

@@ -26,6 +26,17 @@ WHERE user_id = ? AND status = 'confirmed'
 ORDER BY start_at ASC
 LIMIT ?;
 
+-- name: ListWeekReview :many
+SELECT id, title, start_at, end_at, all_day, start_date, end_date, status
+FROM schedules
+WHERE user_id = ? AND status IN ('confirmed', 'tentative')
+  AND ((all_day = 1 AND start_date < sqlc.arg('until_date') AND end_date > sqlc.arg('first_date'))
+    OR (all_day = 0 AND start_at < sqlc.arg('window_end')
+        AND (end_at > sqlc.arg('window_start')
+          OR (end_at IS NULL AND start_at > sqlc.arg('open_after')))))
+ORDER BY start_at ASC, id ASC
+LIMIT ?;
+
 -- name: ListSchedulesPage :many
 SELECT *
 FROM schedules

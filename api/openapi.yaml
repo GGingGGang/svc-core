@@ -25,6 +25,80 @@ security:
   - BearerAuth: []
 
 paths:
+  /schedules/week-review:
+    get:
+      tags: [Schedules]
+      summary: Review seven consecutive local dates starting at from_date
+      description: >-
+        Counts the authenticated user's confirmed and tentative events on each
+        date they intersect, including all-day schedules. All-day events retain
+        their calendar dates. Timed events without ends last 30 minutes.
+        Confirmed timed events contribute to elapsed busy and overlap totals
+        clipped to each local date. Boundaries are half-open. Each total rounds
+        up once. Repeated or missing parameters return 400.
+      parameters:
+        - name: from_date
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: timezone
+          in: query
+          required: true
+          schema: { type: string, example: Asia/Seoul }
+      responses:
+        "200":
+          description: Seven local days in chronological order, including empty days.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [from_date, timezone, days]
+                properties:
+                  from_date: { type: string, format: date }
+                  timezone: { type: string }
+                  days:
+                    type: array
+                    minItems: 7
+                    maxItems: 7
+                    items:
+                      type: object
+                      required: [date, confirmed_count, tentative_count, all_day_count, busy_minutes, overlap_minutes, conflicts, has_more_conflicts]
+                      properties:
+                        date: { type: string, format: date }
+                        confirmed_count: { type: integer, minimum: 0 }
+                        tentative_count: { type: integer, minimum: 0 }
+                        all_day_count: { type: integer, minimum: 0, description: Confirmed all-day schedules only. }
+                        busy_minutes: { type: integer, minimum: 0, description: Time with at least one active confirmed timed event. }
+                        overlap_minutes: { type: integer, minimum: 0, description: Time with two or more active confirmed timed events. }
+                        has_more_conflicts: { type: boolean }
+                        conflicts:
+                          type: array
+                          maxItems: 3
+                          description: Distinct participants ordered by original UTC start and ID, with unclipped timestamps.
+                          items:
+                            type: object
+                            required: [id, title, start_at, end_at]
+                            properties:
+                              id: { type: string, format: uuid }
+                              title: { type: string }
+                              start_at: { type: string, format: date-time }
+                              end_at: { type: string, format: date-time, nullable: true }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          description: More than 5000 matching schedules in the week.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, code]
+                properties:
+                  error: { type: string }
+                  code: { type: string, enum: [week_review_limit_exceeded] }
+        "500":
+          $ref: "#/components/responses/InternalError"
   /schedules/availability:
     get:
       tags: [Schedules]

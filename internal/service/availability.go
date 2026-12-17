@@ -38,6 +38,13 @@ func (s *Service) Availability(ctx context.Context, userID uuid.UUID, date strin
 	return freeSlots(blocks, start, end, duration)
 }
 
+func effectiveBusyEnd(start time.Time, end sql.NullTime) time.Time {
+	if end.Valid {
+		return end.Time
+	}
+	return start.Add(defaultBusyDuration)
+}
+
 // SQL orders blocks by start_at. Keep the latest busy end seen so far to
 // merge nested, overlapping and touching intervals in a single pass.
 func freeSlots(blocks []*repo.ListAvailabilityBlocksRow, start, end time.Time, duration time.Duration) ([]FreeSlot, error) {
@@ -64,10 +71,7 @@ func freeSlots(blocks []*repo.ListAvailabilityBlocksRow, start, end time.Time, d
 			continue
 		}
 		offer(block.StartAt)
-		until := block.EndAt.Time
-		if !block.EndAt.Valid {
-			until = block.StartAt.Add(defaultBusyDuration)
-		}
+		until := effectiveBusyEnd(block.StartAt, block.EndAt)
 		if until.After(freeFrom) {
 			freeFrom = until
 		}

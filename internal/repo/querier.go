@@ -22,6 +22,7 @@ type Querier interface {
 	ListScheduleIDsByIDs(ctx context.Context, arg ListScheduleIDsByIDsParams) ([][]byte, error)
 	ListSchedules(ctx context.Context, arg ListSchedulesParams) ([]*Schedule, error)
 	ListSchedulesPage(ctx context.Context, arg ListSchedulesPageParams) ([]*Schedule, error)
+	ListWeekReview(ctx context.Context, arg ListWeekReviewParams) ([]*ListWeekReviewRow, error)
 	UpdateSchedule(ctx context.Context, arg UpdateScheduleParams) error
 }
 

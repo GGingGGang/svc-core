@@ -189,6 +189,7 @@ docker build --build-arg GIT_SHA=$(git rev-parse --short HEAD) -t core .
 | POST | `/schedules` | Create a schedule (optionally with `reminders`) |
 | GET | `/schedules?from=&to=` | List overlapping schedules with optional status, q, source, timezone, limit and cursor |
 | GET | `/schedules.ics?from=&to=` | Export up to 100 matching events with optional source and timezone |
+| GET | `/schedules/week-review` | Review seven local dates of schedule load and conflicts |
 | GET | `/schedules/availability` | Find free time on one local date |
 | GET | `/schedules/{id}` | Get one schedule (includes reminders) |
 | PATCH | `/schedules/{id}` | Partial update |
@@ -207,6 +208,29 @@ for 24 hours, including after the schedule is deleted; changing content with
 the same key returns `409`. Send a new key for a genuinely new save. Omitting
 the header preserves legacy behavior. The header name and 24-hour window are
 the current D00 contract assumption pending shared sign-off.
+
+### Review seven days
+
+`GET /schedules/week-review?from_date=2026-10-01&timezone=Asia%2FSeoul`
+
+Send a bearer token and supply each parameter once. The response echoes
+`from_date` and `timezone` and returns seven consecutive local calendar dates
+in `days`, starting with the requested date. A day can contain 23 or 25 hours.
+Each day counts your confirmed and tentative schedules separately, including
+all-day schedules. `all_day_count` counts only confirmed all-day schedules.
+Cancelled and deleted schedules do not appear.
+
+Only confirmed timed schedules contribute to `busy_minutes` (one or more
+active) and `overlap_minutes` (two or more). Each minute of triple overlap
+counts once. Durations use elapsed time, clipped to each day, and each
+total rounds up once. Adjacent appointments do not overlap. A missing end
+implies 30 minutes for both timed counts and durations.
+
+`conflicts` shows up to three participating events ordered by original
+start and ID, with title, ID, original UTC timestamps and a null end when
+unspecified. `has_more_conflicts` indicates additional participants.
+A week with over 5,000 matching schedules returns 422 with
+`week_review_limit_exceeded` and no partial summary.
 
 ### Find free time
 

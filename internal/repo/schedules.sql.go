@@ -522,6 +522,79 @@ func (q *Queries) ListSchedulesPage(ctx context.Context, arg ListSchedulesPagePa
 	return items, nil
 }
 
+const listWeekReview = `-- name: ListWeekReview :many
+SELECT id, title, start_at, end_at, all_day, start_date, end_date, status
+FROM schedules
+WHERE user_id = ? AND status IN ('confirmed', 'tentative')
+  AND ((all_day = 1 AND start_date < ? AND end_date > ?)
+    OR (all_day = 0 AND start_at < ?
+        AND (end_at > ?
+          OR (end_at IS NULL AND start_at > ?))))
+ORDER BY start_at ASC, id ASC
+LIMIT ?
+`
+
+type ListWeekReviewParams struct {
+	UserID      []byte       `json:"user_id"`
+	UntilDate   sql.NullTime `json:"until_date"`
+	FirstDate   sql.NullTime `json:"first_date"`
+	WindowEnd   time.Time    `json:"window_end"`
+	WindowStart sql.NullTime `json:"window_start"`
+	OpenAfter   time.Time    `json:"open_after"`
+	Limit       int32        `json:"limit"`
+}
+
+type ListWeekReviewRow struct {
+	ID        []byte          `json:"id"`
+	Title     string          `json:"title"`
+	StartAt   time.Time       `json:"start_at"`
+	EndAt     sql.NullTime    `json:"end_at"`
+	AllDay    bool            `json:"all_day"`
+	StartDate sql.NullTime    `json:"start_date"`
+	EndDate   sql.NullTime    `json:"end_date"`
+	Status    SchedulesStatus `json:"status"`
+}
+
+func (q *Queries) ListWeekReview(ctx context.Context, arg ListWeekReviewParams) ([]*ListWeekReviewRow, error) {
+	rows, err := q.db.QueryContext(ctx, listWeekReview,
+		arg.UserID,
+		arg.UntilDate,
+		arg.FirstDate,
+		arg.WindowEnd,
+		arg.WindowStart,
+		arg.OpenAfter,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*ListWeekReviewRow{}
+	for rows.Next() {
+		var i ListWeekReviewRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.StartAt,
+			&i.EndAt,
+			&i.AllDay,
+			&i.StartDate,
+			&i.EndDate,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateSchedule = `-- name: UpdateSchedule :exec
 UPDATE schedules
 SET title       = ?,

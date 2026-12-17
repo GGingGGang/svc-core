@@ -20,6 +20,7 @@ import (
 // does not belong to the requesting user.
 var ErrNotFound = errors.New("not found")
 var ErrInvalidSchedule = errors.New("invalid schedule fields")
+var ErrAllDayLocalTime = errors.New("all-day schedules use dates instead of local timestamps")
 var ErrNotRecurring = errors.New("schedule is not part of a recurrence")
 var ErrPastOccurrence = errors.New("past recurrence occurrences cannot be changed")
 var ErrRevisionConflict = errors.New("schedule revision conflict")

@@ -128,6 +128,12 @@ func (h *Handler) CloneSchedule(w http.ResponseWriter, r *http.Request) {
 	if req.AllDay != nil {
 		allDay = *req.AllDay
 	}
+	// A local start alone may shift a cloned all-day span. Explicit dates
+	// cannot be combined with local overrides that would be silently ignored.
+	if (req.StartDate != nil || req.EndDate != nil) && (req.LocalStartAt != nil || req.LocalEndAt != nil) {
+		writeError(w, http.StatusBadRequest, service.ErrAllDayLocalTime.Error())
+		return
+	}
 	startAt, endAt := source.StartAt, source.EndAt
 	if req.StartAt != nil {
 		startAt = req.StartAt.UTC()

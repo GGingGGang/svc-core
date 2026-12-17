@@ -211,6 +211,16 @@ the same key returns `409`. Send a new key for a genuinely new save. Omitting
 the header preserves legacy behavior. The header name and 24-hour window are
 the current D00 contract assumption pending shared sign-off.
 
+### All-day input
+
+Use `all_day: true` with `start_date`, exclusive `end_date` and `timezone`.
+Creation and recurrence preview reject `local_start_at` or `local_end_at`
+for all-day events with HTTP 400. Existing absolute timestamp input for
+all-day creation still derives calendar dates. For PATCH, set `all_day` to
+false to switch to timed local input. Date overrides require both dates
+and a timezone. Cloning an all-day schedule can still shift its span with
+a local start, provided there are no explicit date overrides.
+
 ### Review seven days
 
 `GET /schedules/week-review?from_date=2026-10-01&timezone=Asia%2FSeoul`

@@ -483,7 +483,16 @@ func (h *Handler) UpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		}
 		fields.Timezone = zone
 	}
-	if _, hasLocalStart := raw["local_start_at"]; hasLocalStart {
+	_, hasLocalStart := raw["local_start_at"]
+	_, hasLocalEnd := raw["local_end_at"]
+	_, hasDateStart := raw["start_date"]
+	_, hasDateEnd := raw["end_date"]
+	fields.UsesLocalTime = hasLocalStart || hasLocalEnd
+	if fields.UsesLocalTime && (hasDateStart || hasDateEnd || fields.AllDay != nil && *fields.AllDay) {
+		writeError(w, http.StatusBadRequest, service.ErrAllDayLocalTime.Error())
+		return
+	}
+	if hasLocalStart {
 		var local *string
 		if _, both := raw["start_at"]; both || json.Unmarshal(raw["local_start_at"], &local) != nil || local == nil || fields.Timezone == nil {
 			writeError(w, http.StatusBadRequest, "local_start_at requires timezone and a local timestamp")
@@ -497,7 +506,7 @@ func (h *Handler) UpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		}
 		fields.StartAt = &resolved
 	}
-	if _, hasLocalEnd := raw["local_end_at"]; hasLocalEnd {
+	if hasLocalEnd {
 		var local *string
 		if _, both := raw["end_at"]; both || json.Unmarshal(raw["local_end_at"], &local) != nil || local == nil || fields.Timezone == nil {
 			writeError(w, http.StatusBadRequest, "local_end_at requires timezone and a local timestamp")
@@ -512,7 +521,7 @@ func (h *Handler) UpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		end := &resolved
 		fields.EndAt = &end
 	}
-	if _, hasDateStart := raw["start_date"]; hasDateStart {
+	if hasDateStart || hasDateEnd {
 		var startDate, endDate *string
 		if json.Unmarshal(raw["start_date"], &startDate) != nil || json.Unmarshal(raw["end_date"], &endDate) != nil || startDate == nil || endDate == nil || fields.Timezone == nil {
 			writeError(w, http.StatusBadRequest, "start_date and end_date require timezone and exclusive date values")
@@ -569,6 +578,10 @@ func (h *Handler) UpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusGone, "account has been deleted")
 		return
 	}
+	if errors.Is(err, service.ErrAllDayLocalTime) {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if errors.Is(err, service.ErrInvalidSchedule) {
 		writeError(w, http.StatusBadRequest, "end_at must be at least 1ms after start_at")
 		return
@@ -618,7 +631,7 @@ func resolveScheduleTimes(startAt, endAt *time.Time, localStartAt, localEndAt, s
 		return time.Time{}, nil, nil, nil, errInvalidTimeFields
 	}
 	if localStartAt != nil || localEndAt != nil {
-		if startAt != nil || (localStartAt == nil) || (endAt != nil && localEndAt != nil) {
+		if allDay || startAt != nil || localStartAt == nil || (endAt != nil && localEndAt != nil) {
 			return time.Time{}, nil, nil, nil, errInvalidTimeFields
 		}
 		start, err := resolveLocalDateTime(*localStartAt, timezone, startFold)

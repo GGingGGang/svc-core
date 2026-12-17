@@ -624,6 +624,9 @@ func (s *Service) updateOne(ctx context.Context, userID, id uuid.UUID, patch Sch
 		fields.Timezone = "UTC"
 	}
 	if fields.AllDay {
+		if patch.UsesLocalTime {
+			return nil, ErrAllDayLocalTime
+		}
 		zone, err := time.LoadLocation(fields.Timezone)
 		if err != nil {
 			return nil, ErrInvalidSchedule
@@ -959,6 +962,9 @@ func mergeSchedulePatchFields(before *Schedule, patch SchedulePatch) (ScheduleFi
 		fields.Timezone = "UTC"
 	}
 	if fields.AllDay {
+		if patch.UsesLocalTime {
+			return fields, ErrAllDayLocalTime
+		}
 		zone, err := time.LoadLocation(fields.Timezone)
 		if err != nil {
 			return fields, ErrInvalidSchedule

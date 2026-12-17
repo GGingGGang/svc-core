@@ -1494,7 +1494,10 @@ components:
 
     CloneScheduleRequest:
       type: object
-      description: Optional fields override the source schedule; omitted values are copied.
+      description: >-
+        Optional fields override the source schedule. Omitted values are copied.
+        A local start can shift an all-day copy while preserving its date span.
+        Do not combine local timestamps with explicit start_date or end_date.
       properties:
         title:
           type: string
@@ -1540,7 +1543,9 @@ components:
       description: >-
         Provide either start_at (absolute RFC3339) or local_start_at with an
         IANA timezone. All-day requests use start_date/end_date (exclusive)
-        and timezone instead. Fold choices are required for repeated local times.
+        and timezone instead. Combining all_day=true with local_start_at or
+        local_end_at returns 400. Legacy all-day absolute timestamps still
+        derive calendar dates. Fold choices are required for repeated local times.
       properties:
         title:
           type: string
@@ -1609,7 +1614,11 @@ components:
 
     UpdateScheduleRequest:
       type: object
-      description: every property is optional; only present ones are applied.
+      description: >-
+        Only supplied properties are applied. Local timestamps require a
+        timed result. Set all_day to false when converting an all-day schedule
+        to a timed one. Date overrides require both dates and timezone, and
+        cannot be combined with local timestamps.
       properties:
         title:
           type: string

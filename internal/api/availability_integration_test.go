@@ -47,6 +47,28 @@ func TestAvailabilityIntegration(t *testing.T) {
 		{"start_at":"2026-09-30T16:01:00Z","end_at":"2026-09-30T16:31:00Z","available_until":"2026-09-30T17:00:00Z"}]}`
 	require.JSONEq(t, expected, get(user, query+"&source=manual&q=absent&status=cancelled", 200))
 	day := create(user, map[string]any{"all_day": true, "start_date": "2026-10-01", "end_date": "2026-10-02", "timezone": "America/Los_Angeles"})
+	t.Run("reject mixed all-day inputs without changing the calendar", func(t *testing.T) {
+		const local = "2026-10-01T09:00:00"
+		recurrence := map[string]any{"frequency": "DAILY", "interval": 1, "count": 2}
+		for _, tc := range []struct {
+			method, path string
+			body         map[string]any
+		}{
+			{http.MethodPost, "/schedules", map[string]any{"title": "invalid", "all_day": true, "local_start_at": local}},
+			{http.MethodPost, "/schedules", map[string]any{"title": "invalid", "all_day": true, "local_start_at": local, "recurrence": recurrence}},
+			{http.MethodPost, "/schedules/recurrence/preview", map[string]any{"title": "invalid", "all_day": true, "local_start_at": local, "recurrence": recurrence}},
+			{http.MethodPatch, "/schedules/" + day, map[string]any{"local_start_at": local}},
+			{http.MethodPatch, "/schedules/" + day, map[string]any{"local_end_at": local, "all_day": true, "scope": "following"}},
+			{http.MethodPost, "/schedules/" + day + "/clone", map[string]any{"start_date": "2026-10-01", "end_date": "2026-10-02", "local_start_at": local}},
+		} {
+			tc.body["timezone"] = "Asia/Seoul"
+			status, body := doRequest(t, srv.Client(), tc.method, srv.URL+tc.path, user, tc.body)
+			require.Equal(t, http.StatusBadRequest, status, "%s %s: %s", tc.method, tc.path, body)
+		}
+		var invalid int
+		require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM schedules WHERE user_id=? AND all_day=1 AND (start_date IS NULL OR end_date IS NULL OR revision<>1)", id[:]).Scan(&invalid))
+		require.Zero(t, invalid)
+	})
 	require.Contains(t, get(user, query, 200), `"slots":[]`)
 	status, body := doRequest(t, srv.Client(), http.MethodDelete, srv.URL+"/schedules/"+day, user, nil)
 	require.Equal(t, http.StatusNoContent, status, string(body))

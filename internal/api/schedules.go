@@ -574,7 +574,7 @@ func (h *Handler) UpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusGone, "account has been deleted")
 		return
 	}
-	if errors.Is(err, service.ErrAllDayLocalTime) {
+	if errors.Is(err, service.ErrAllDayLocalTime) || errors.Is(err, service.ErrAllDayDatesRequired) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

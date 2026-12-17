@@ -21,6 +21,7 @@ import (
 var ErrNotFound = errors.New("not found")
 var ErrInvalidSchedule = errors.New("invalid schedule fields")
 var ErrAllDayLocalTime = errors.New("all-day schedules use dates instead of local timestamps")
+var ErrAllDayDatesRequired = errors.New("to change an all-day schedule's time, provide start_date, end_date and timezone or set all_day to false")
 var ErrNotRecurring = errors.New("schedule is not part of a recurrence")
 var ErrPastOccurrence = errors.New("past recurrence occurrences cannot be changed")
 var ErrRevisionConflict = errors.New("schedule revision conflict")

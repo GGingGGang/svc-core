@@ -589,73 +589,12 @@ func (s *Service) updateOne(ctx context.Context, userID, id uuid.UUID, patch Sch
 		}
 		patch.EndAt = &end
 	}
-	fields := ScheduleFields{Title: before.Title, Description: before.Description, Location: before.Location, StartAt: before.StartAt, EndAt: before.EndAt, AllDay: before.AllDay, Timezone: before.Timezone, StartDate: before.StartDate, EndDate: before.EndDate, Status: before.Status}
-	if patch.Title != nil {
-		fields.Title = *patch.Title
+	fields, err := mergeSchedulePatchFields(before, patch)
+	if err != nil {
+		return nil, err
 	}
-	if patch.Description != nil {
-		fields.Description = *patch.Description
-	}
-	if patch.Location != nil {
-		fields.Location = *patch.Location
-	}
-	if patch.StartAt != nil {
-		fields.StartAt = *patch.StartAt
-	}
-	if patch.EndAt != nil {
-		fields.EndAt = *patch.EndAt
-	}
-	if patch.AllDay != nil {
-		fields.AllDay = *patch.AllDay
-	}
-	if patch.Status != nil {
-		fields.Status = *patch.Status
-	}
-	if patch.Timezone != nil {
-		fields.Timezone = *patch.Timezone
-	}
-	if patch.StartDate != nil {
-		fields.StartDate = *patch.StartDate
-	}
-	if patch.EndDate != nil {
-		fields.EndDate = *patch.EndDate
-	}
-	if fields.Timezone == "" {
-		fields.Timezone = "UTC"
-	}
-	if fields.AllDay {
-		if patch.UsesLocalTime {
-			return nil, ErrAllDayLocalTime
-		}
-		zone, err := time.LoadLocation(fields.Timezone)
-		if err != nil {
-			return nil, ErrInvalidSchedule
-		}
-		if fields.StartDate == nil {
-			value := fields.StartAt.In(zone).Format("2006-01-02")
-			fields.StartDate = &value
-		}
-		if fields.EndDate == nil {
-			start, err := time.Parse("2006-01-02", *fields.StartDate)
-			if err != nil {
-				return nil, ErrInvalidSchedule
-			}
-			value := start.AddDate(0, 0, 1).Format("2006-01-02")
-			fields.EndDate = &value
-		}
-		start, startErr := time.Parse("2006-01-02", *fields.StartDate)
-		end, endErr := time.Parse("2006-01-02", *fields.EndDate)
-		if startErr != nil || endErr != nil || !end.After(start) {
-			return nil, ErrInvalidSchedule
-		}
-		fields.StartAt = time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, zone).UTC()
-		endAt := time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, zone).UTC()
-		fields.EndAt = &endAt
-	} else {
-		fields.StartDate, fields.EndDate = nil, nil
-	}
-	if fields.EndAt != nil && fields.EndAt.Sub(fields.StartAt) < time.Millisecond {
-		return nil, ErrInvalidSchedule
+	if err := validateScheduleFields(fields); err != nil {
+		return nil, err
 	}
 
 	if err := q.UpdateSchedule(ctx, repo.UpdateScheduleParams{
@@ -964,6 +903,11 @@ func mergeSchedulePatchFields(before *Schedule, patch SchedulePatch) (ScheduleFi
 	if fields.AllDay {
 		if patch.UsesLocalTime {
 			return fields, ErrAllDayLocalTime
+		}
+		// Date overrides also carry the UTC instants computed by the handler.
+		// Without dates the stored range would silently override the new times.
+		if before.AllDay && patch.StartDate == nil && patch.EndDate == nil && (patch.StartAt != nil || patch.EndAt != nil) {
+			return fields, ErrAllDayDatesRequired
 		}
 		zone, err := time.LoadLocation(fields.Timezone)
 		if err != nil {

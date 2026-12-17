@@ -69,6 +69,8 @@ type scheduleJSON struct {
 	StartAt     time.Time      `json:"start_at"`
 	EndAt       *time.Time     `json:"end_at"`
 	AllDay      bool           `json:"all_day"`
+	StartDate   *string        `json:"start_date"`
+	EndDate     *string        `json:"end_date"`
 	Status      string         `json:"status"`
 	Source      string         `json:"source"`
 	Reminders   []reminderJSON `json:"reminders"`
@@ -594,14 +596,31 @@ func TestSchedulesIntegration(t *testing.T) {
 		require.Equal(t, "2026-08-02T07:00:00Z", updated.EndAt.Format(time.RFC3339))
 
 		status, body = doRequest(t, client, http.MethodPatch, srv.URL+"/schedules/"+created.ID, userA, map[string]any{
-			"location": nil, "end_at": nil, "all_day": true,
+			"location": nil, "end_at": nil,
 		})
 		require.Equal(t, http.StatusOK, status, string(body))
 		require.NoError(t, json.Unmarshal(body, &updated))
 		require.Nil(t, updated.Location, "explicit null must clear location")
 		require.Nil(t, updated.EndAt, "explicit null must clear end time")
 		require.Equal(t, "남길 설명", *updated.Description, "omitted description must remain")
-		require.True(t, updated.AllDay)
+		require.False(t, updated.AllDay)
+
+		// Converting a timed schedule to all-day derives an exclusive end date,
+		// even if the client clears the old clock time in the same request.
+		status, body = doRequest(t, client, http.MethodPatch, srv.URL+"/schedules/"+created.ID, userA, map[string]any{
+			"all_day": true, "end_at": nil,
+		})
+		require.Equal(t, http.StatusOK, status, string(body))
+		var converted scheduleJSON
+		require.NoError(t, json.Unmarshal(body, &converted))
+		require.True(t, converted.AllDay)
+		require.NotNil(t, converted.StartDate)
+		require.NotNil(t, converted.EndDate)
+		require.Equal(t, "2026-08-02", *converted.StartDate)
+		require.Equal(t, "2026-08-03", *converted.EndDate)
+		require.Equal(t, "2026-08-02T00:00:00Z", converted.StartAt.UTC().Format(time.RFC3339))
+		require.NotNil(t, converted.EndAt)
+		require.Equal(t, "2026-08-03T00:00:00Z", converted.EndAt.UTC().Format(time.RFC3339))
 	})
 
 	t.Run("AI-confirmed schedule keeps its source and owner", func(t *testing.T) {

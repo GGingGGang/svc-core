@@ -123,9 +123,18 @@ func TestFollowingSkipsPreviouslyMovedPastOccurrence(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, string(body))
 	status, body = patch(items[1], map[string]any{"scope": "following", "title": "future only"})
 	require.Equal(t, http.StatusOK, status, string(body))
-	items = list()
-	require.Len(t, items, 4)
-	require.Equal(t, "future only", items[1].Title)
-	require.Equal(t, "series", items[3].Title, "a later-index occurrence moved into the past must not be changed")
-	require.True(t, items[3].StartAt.Before(time.Now().UTC()))
+	// Moving the last occurrence into the past puts it first in the chronological
+	// list. The following scope still uses the original occurrence order.
+	after := list()
+	require.Len(t, after, 4)
+	require.Equal(t, items[3].ID, after[0].ID)
+	byID := make(map[string]scheduleJSON, len(after))
+	for _, occurrence := range after {
+		byID[occurrence.ID] = occurrence
+	}
+	for i, want := range []string{"series", "future only", "future only", "series"} {
+		require.Contains(t, byID, items[i].ID)
+		require.Equal(t, want, byID[items[i].ID].Title, "original occurrence %d", i)
+	}
+	require.True(t, byID[items[3].ID].StartAt.Equal(pastStart), "preserve the rescheduled instant")
 }

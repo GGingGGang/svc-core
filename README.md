@@ -187,7 +187,8 @@ docker build --build-arg GIT_SHA=$(git rev-parse --short HEAD) -t core .
 | GET | `/readyz` | DB/outbox readiness → 200 `{"status":"ready"}` or 503 `{"status":"not ready"}` |
 | GET | `/openapi.yaml` | OpenAPI 3.0 spec for this API (see below) |
 | POST | `/schedules` | Create a schedule (optionally with `reminders`) |
-| GET | `/schedules?from=&to=&status=` | List schedules in an RFC3339 UTC range |
+| GET | `/schedules?from=&to=` | List overlapping schedules with optional status, q, source, timezone, limit and cursor |
+| GET | `/schedules.ics?from=&to=` | Export up to 100 matching events with optional source and timezone |
 | GET | `/schedules/{id}` | Get one schedule (includes reminders) |
 | PATCH | `/schedules/{id}` | Partial update |
 | DELETE | `/schedules/{id}` | Hard delete → 204 |
@@ -205,6 +206,21 @@ for 24 hours, including after the schedule is deleted; changing content with
 the same key returns `409`. Send a new key for a genuinely new save. Omitting
 the header preserves legacy behavior. The header name and 24-hour window are
 the current D00 contract assumption pending shared sign-off.
+
+### Filter schedules by source
+
+Both list and ICS export accept one optional `source` query parameter.
+Use `manual`, `ai`, or `ics` (imported events). Omit it for all sources.
+Empty, repeated or unknown values return HTTP 400. Filtering precedes the
+page or export limit. Keep the same source when following a list cursor.
+
+Filtered exports include a calendar-level `X-PLANNED-SOURCE` property
+(for example, `X-PLANNED-SOURCE:ai`) before any events, even for empty
+results. Clients can check this line before downloading from mixed server
+versions. Unfiltered exports omit it. Import ignores this metadata and
+records imported events as `ics`.
+
+Example: `GET /schedules?from=2026-10-01T00:00:00Z&to=2026-10-02T00:00:00Z&source=ai&status=confirmed&q=review`.
 
 ## Gemini text extraction
 

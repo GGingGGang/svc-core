@@ -209,6 +209,10 @@ func parseICSImport(data []byte) ([]service.ICSImportItem, error) {
 				return nil, errors.New("malformed calendar property")
 			}
 			calendarIssues = append(calendarIssues, property.Issues...)
+			// Export scope is calendar metadata, never the imported event's origin.
+			if name == icsSourceProperty && len(property.Params) == 0 && validScheduleSource(property.Value) {
+				continue
+			}
 			if name != "VERSION" && name != "PRODID" && name != "CALSCALE" {
 				calendarIssues = append(calendarIssues, "unsupported_calendar_property:"+strings.ToLower(name))
 			}

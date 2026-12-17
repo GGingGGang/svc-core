@@ -18,7 +18,11 @@ func (h *Handler) ExportSchedulesICS(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	query := r.URL.Query()
+	query, source, err := scheduleListQuery(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	from, err := time.Parse(time.RFC3339, query.Get("from"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "from is required and must be RFC3339")
@@ -49,7 +53,7 @@ func (h *Handler) ExportSchedulesICS(w http.ResponseWriter, r *http.Request) {
 	if h, m, s := toLocal.Clock(); h != 0 || m != 0 || s != 0 || toLocal.Nanosecond() != 0 {
 		toDate = toLocal.AddDate(0, 0, 1).Format("2006-01-02")
 	}
-	schedules, hasMore, err := h.svc.ListSchedulesPage(r.Context(), userID, from, to, fromDate, toDate, nil, "", nil, maxICSExportEvents)
+	schedules, hasMore, err := h.svc.ListSchedulesPage(r.Context(), userID, from, to, fromDate, toDate, nil, source, "", nil, maxICSExportEvents)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to export schedules")
 		return
@@ -62,11 +66,16 @@ func (h *Handler) ExportSchedulesICS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="schedules.ics"`)
 	w.Header().Set("X-Event-Count", fmt.Sprint(len(schedules)))
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(schedulesCalendar(schedules)))
+	_, _ = w.Write([]byte(schedulesCalendar(schedules, source)))
 }
 
-func schedulesCalendar(schedules []*service.Schedule) string {
+const icsSourceProperty = "X-PLANNED-SOURCE"
+
+func schedulesCalendar(schedules []*service.Schedule, source string) string {
 	lines := []string{"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//svc-core//Schedule Calendar//EN", "CALSCALE:GREGORIAN"}
+	if validScheduleSource(source) {
+		lines = append(lines, icsSourceProperty+":"+source)
+	}
 	for _, schedule := range schedules {
 		lines = append(lines, "BEGIN:VEVENT", "UID:"+schedule.ID.String()+"@svc-core", "DTSTAMP:"+schedule.CreatedAt.UTC().Format("20060102T150405Z"))
 		if schedule.AllDay && schedule.StartDate != nil && schedule.EndDate != nil {

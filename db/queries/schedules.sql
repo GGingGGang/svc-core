@@ -23,6 +23,7 @@ WHERE user_id = ?
     OR (all_day = 0 AND ((end_at IS NULL AND start_at >= ? AND start_at < ?)
       OR (end_at IS NOT NULL AND start_at < ? AND end_at > ?))))
   AND (sqlc.narg('status') IS NULL OR status = sqlc.narg('status'))
+  AND (sqlc.narg('source') IS NULL OR source = sqlc.narg('source'))
   AND (sqlc.arg('query') = '' OR LOCATE(sqlc.arg('query'), title) > 0 OR LOCATE(sqlc.arg('query'), COALESCE(location, '')) > 0)
   AND (sqlc.narg('cursor_start_at') IS NULL OR start_at > sqlc.narg('cursor_start_at') OR (start_at = sqlc.narg('cursor_start_at') AND id > sqlc.arg('cursor_id')))
 ORDER BY start_at ASC, id ASC

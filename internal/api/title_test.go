@@ -28,7 +28,10 @@ func TestNormalizeTitle(t *testing.T) {
 func TestScheduleCursorIsBoundToFilters(t *testing.T) {
 	start := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
 	id := uuid.New()
-	filter := listFilterHash("user", start.Add(-time.Hour), start.Add(time.Hour), nil, "review", "UTC")
+	filter := listFilterHash("user", start.Add(-time.Hour), start.Add(time.Hour), nil, "review", "UTC", "")
+	if filter != "454e2fe3f26f274e8a04d7f2c8a93609b9bfbd9a5324d274a7b4dd0fadf8e630" {
+		t.Fatal("legacy unfiltered cursor hash changed")
+	}
 	token := encodeScheduleCursor(start, id, filter)
 	cursor, err := decodeScheduleCursor(token, filter)
 	if err != nil || cursor.ID != id || !cursor.StartAt.Equal(start) {
@@ -39,6 +42,40 @@ func TestScheduleCursorIsBoundToFilters(t *testing.T) {
 	}
 	if _, err := decodeScheduleCursor("invalid", filter); err == nil {
 		t.Fatal("malformed cursor must be rejected")
+	}
+}
+
+func TestScheduleSourceQuery(t *testing.T) {
+	for _, source := range []string{"", "manual", "ai", "ics"} {
+		raw := "q=100%25_"
+		if source != "" {
+			raw += "&source=" + source
+		}
+		q, got, err := scheduleListQuery(raw)
+		if err != nil || got != source || q.Get("q") != "100%_" {
+			t.Errorf("%s: got query %v, source %q, err %v", raw, q, got, err)
+		}
+	}
+	for _, raw := range []string{"source", "source=", "source=AI", "source=other", "source=+ai", "source=ai&source=ai", "source=ics&source=manual", "source=%zz"} {
+		if _, _, err := scheduleListQuery(raw); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+}
+
+func TestScheduleSourceCursor(t *testing.T) {
+	start := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
+	hash := func(source string) string {
+		return listFilterHash("user", start, start.Add(time.Hour), nil, "review", "UTC", source)
+	}
+	sources := []string{"", "manual", "ai", "ics"}
+	for _, source := range sources {
+		token := encodeScheduleCursor(start, uuid.New(), hash(source))
+		for _, next := range sources {
+			if _, err := decodeScheduleCursor(token, hash(next)); (err == nil) != (source == next) {
+				t.Errorf("cursor from %q for %q: %v", source, next, err)
+			}
+		}
 	}
 }
 

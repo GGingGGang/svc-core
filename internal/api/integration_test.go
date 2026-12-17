@@ -1033,6 +1033,74 @@ func TestConcurrentSchedulePatchesPreserveDifferentFields(t *testing.T) {
 	require.Equal(t, "changed-location", *final.Location)
 }
 
+func TestScheduleSourceFilter(t *testing.T) {
+	srv, jwks := setupServer(t)
+	user := jwks.mint(t, uuid.New().String(), time.Hour)
+	other := jwks.mint(t, uuid.New().String(), time.Hour)
+	create := func(token string, payload map[string]any) {
+		t.Helper()
+		status, body := doRequest(t, srv.Client(), http.MethodPost, srv.URL+"/schedules", token, payload)
+		require.Equal(t, http.StatusCreated, status, string(body))
+	}
+	create(user, map[string]any{"title": "manual 100%_", "start_at": "2026-10-01T15:01:00Z"})
+	create(other, map[string]any{"title": "private 100%_", "start_at": "2026-10-01T15:02:00Z", "source": "ai"})
+	create(user, map[string]any{"title": "overlap", "location": "100%_", "source": "ai",
+		"start_at": "2026-10-01T14:00:00Z", "end_at": "2026-10-01T15:05:00Z"})
+	create(user, map[string]any{"title": "cancelled 100%_", "status": "cancelled", "source": "ai", "start_at": "2026-10-01T15:03:00Z"})
+	create(user, map[string]any{"title": "100xx", "source": "ai", "start_at": "2026-10-01T15:04:00Z"})
+	// Both UTC midnights fall after the time window but within its Seoul date.
+	for _, title := range []string{"A 100%_", "B 100%_"} {
+		create(user, map[string]any{"title": title, "source": "ai", "all_day": true,
+			"start_date": "2026-10-02", "end_date": "2026-10-03", "timezone": "UTC"})
+	}
+	window := "?from=2026-10-01T15:00:00Z&to=2026-10-01T15:30:00Z&timezone=Asia%2FSeoul"
+	get := func(path string, want int) []byte {
+		t.Helper()
+		status, body := doRequest(t, srv.Client(), http.MethodGet, srv.URL+path, user, nil)
+		require.Equal(t, want, status, string(body))
+		return body
+	}
+	list := "/schedules" + window
+	export := "/schedules.ics" + window
+	for _, path := range []string{list, export} {
+		for _, invalid := range []string{"&source=", "&source=unknown", "&source=ai&source=ai"} {
+			get(path+invalid, http.StatusBadRequest)
+		}
+	}
+	query := list + "&status=confirmed&q=100%25_&limit=1"
+	cursor := ""
+	seen := map[string]bool{}
+	for i := 0; i < 3; i++ {
+		var page struct {
+			Schedules  []scheduleJSON `json:"schedules"`
+			NextCursor *string        `json:"next_cursor"`
+		}
+		require.NoError(t, json.Unmarshal(get(query+"&source=ai"+cursor, http.StatusOK), &page))
+		require.Len(t, page.Schedules, 1)
+		require.Equal(t, "ai", page.Schedules[0].Source)
+		seen[page.Schedules[0].Title] = true
+		if i == 2 {
+			require.Nil(t, page.NextCursor)
+		} else {
+			require.NotNil(t, page.NextCursor)
+			cursor = "&cursor=" + url.QueryEscape(*page.NextCursor)
+			get(query+cursor, http.StatusBadRequest)
+			get(query+"&source=manual"+cursor, http.StatusBadRequest)
+		}
+	}
+	require.Equal(t, map[string]bool{"overlap": true, "A 100%_": true, "B 100%_": true}, seen)
+	require.JSONEq(t, `{"schedules":[],"next_cursor":null}`, string(get(list+"&source=ics", http.StatusOK)))
+	all := string(get(export, http.StatusOK))
+	require.NotContains(t, all, "X-PLANNED-SOURCE")
+	require.Contains(t, all, "SUMMARY:manual 100%_")
+	require.Contains(t, all, "SUMMARY:overlap")
+	filtered := string(get(export+"&source=ai", http.StatusOK))
+	require.Contains(t, filtered, "X-PLANNED-SOURCE:ai\r\nBEGIN:VEVENT")
+	require.Contains(t, filtered, "SUMMARY:overlap")
+	require.NotContains(t, filtered, "SUMMARY:manual")
+	require.NotContains(t, filtered, "SUMMARY:private")
+}
+
 func TestSchedulePaginationAndSearch(t *testing.T) {
 	srv, jwks, _ := setupServerWithPublisher(t, nil, nil)
 	user := jwks.mint(t, uuid.New().String(), time.Hour)

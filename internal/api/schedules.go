@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -179,6 +180,26 @@ func (h *Handler) GetSchedule(w http.ResponseWriter, r *http.Request) {
 	writeScheduleJSON(w, http.StatusOK, sch)
 }
 
+func validScheduleSource(source string) bool {
+	return source == "manual" || source == "ai" || source == "ics"
+}
+
+func scheduleListQuery(raw string) (url.Values, string, error) {
+	// URL.Query silently drops malformed values, which could broaden an export.
+	query, err := url.ParseQuery(raw)
+	if err != nil {
+		return nil, "", errors.New("invalid query encoding")
+	}
+	values, present := query["source"]
+	if !present {
+		return query, "", nil
+	}
+	if len(values) == 1 && validScheduleSource(values[0]) {
+		return query, values[0], nil
+	}
+	return nil, "", errors.New("source must be specified once as manual, ai or ics")
+}
+
 func (h *Handler) ListSchedules(w http.ResponseWriter, r *http.Request) {
 	userID, ok := authmw.UserID(r.Context())
 	if !ok {
@@ -186,7 +207,11 @@ func (h *Handler) ListSchedules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := r.URL.Query()
+	query, source, err := scheduleListQuery(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	fromValue, toValue := query.Get("from"), query.Get("to")
 	if fromValue == "" || toValue == "" {
 		writeError(w, http.StatusBadRequest, "from and to are required")
@@ -251,7 +276,7 @@ func (h *Handler) ListSchedules(w http.ResponseWriter, r *http.Request) {
 	if hour, minute, second := toLocal.Clock(); hour != 0 || minute != 0 || second != 0 || toLocal.Nanosecond() != 0 {
 		toDate = toLocal.AddDate(0, 0, 1).Format("2006-01-02")
 	}
-	filterHash := listFilterHash(userID.String(), from, to, status, search, displayTimezone)
+	filterHash := listFilterHash(userID.String(), from, to, status, search, displayTimezone, source)
 	var cursor *service.ScheduleCursor
 	if hasCursor {
 		token := query.Get("cursor")
@@ -260,13 +285,11 @@ func (h *Handler) ListSchedules(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid cursor")
 			return
 		}
-		if !decoded.StartAt.Before(to) {
-			writeError(w, http.StatusBadRequest, "invalid cursor")
-			return
-		}
+		// All-day overlap uses display dates. Midnight in the schedule's
+		// timezone can be after "to", so only SQL enforces the time window.
 		cursor = decoded
 	}
-	schedules, hasMore, err := h.svc.ListSchedulesPage(r.Context(), userID, from, to, fromDate, toDate, status, search, cursor, limit)
+	schedules, hasMore, err := h.svc.ListSchedulesPage(r.Context(), userID, from, to, fromDate, toDate, status, source, search, cursor, limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list schedules")
 		return
@@ -290,12 +313,17 @@ type scheduleCursorToken struct {
 	FilterHash string    `json:"filter_hash"`
 }
 
-func listFilterHash(userID string, from, to time.Time, status *string, query, timezone string) string {
+func listFilterHash(userID string, from, to time.Time, status *string, query, timezone, source string) string {
 	statusValue := ""
 	if status != nil {
 		statusValue = *status
 	}
-	filter, _ := json.Marshal([]string{userID, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano), statusValue, query, timezone})
+	fields := []string{userID, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano), statusValue, query, timezone}
+	// Preserve the original hash for existing unfiltered cursors.
+	if source != "" {
+		fields = append(fields, source)
+	}
+	filter, _ := json.Marshal(fields)
 	hash := sha256.Sum256(filter)
 	return fmt.Sprintf("%x", hash[:])
 }

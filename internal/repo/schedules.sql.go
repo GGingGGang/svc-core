@@ -380,6 +380,7 @@ WHERE user_id = ?
     OR (all_day = 0 AND ((end_at IS NULL AND start_at >= ? AND start_at < ?)
       OR (end_at IS NOT NULL AND start_at < ? AND end_at > ?))))
   AND (? IS NULL OR status = ?)
+  AND (? IS NULL OR source = ?)
   AND (? = '' OR LOCATE(?, title) > 0 OR LOCATE(?, COALESCE(location, '')) > 0)
   AND (? IS NULL OR start_at > ? OR (start_at = ? AND id > ?))
 ORDER BY start_at ASC, id ASC
@@ -395,6 +396,7 @@ type ListSchedulesPageParams struct {
 	StartAt_3     time.Time           `json:"start_at_3"`
 	EndAt         sql.NullTime        `json:"end_at"`
 	Status        NullSchedulesStatus `json:"status"`
+	Source        NullSchedulesSource `json:"source"`
 	Query         string              `json:"query"`
 	CursorStartAt sql.NullTime        `json:"cursor_start_at"`
 	CursorID      []byte              `json:"cursor_id"`
@@ -412,6 +414,8 @@ func (q *Queries) ListSchedulesPage(ctx context.Context, arg ListSchedulesPagePa
 		arg.EndAt,
 		arg.Status,
 		arg.Status,
+		arg.Source,
+		arg.Source,
 		arg.Query,
 		arg.Query,
 		arg.Query,

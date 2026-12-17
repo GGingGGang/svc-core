@@ -473,7 +473,7 @@ func (s *Service) ListSchedules(ctx context.Context, userID uuid.UUID, from, to 
 	return schedules, nil
 }
 
-func (s *Service) ListSchedulesPage(ctx context.Context, userID uuid.UUID, from, to time.Time, fromDate, toDate string, status *string, query string, cursor *ScheduleCursor, limit int) ([]*Schedule, bool, error) {
+func (s *Service) ListSchedulesPage(ctx context.Context, userID uuid.UUID, from, to time.Time, fromDate, toDate string, status *string, source, query string, cursor *ScheduleCursor, limit int) ([]*Schedule, bool, error) {
 	var statusParam repo.NullSchedulesStatus
 	if status != nil {
 		statusParam = repo.NullSchedulesStatus{SchedulesStatus: repo.SchedulesStatus(*status), Valid: true}
@@ -493,6 +493,7 @@ func (s *Service) ListSchedulesPage(ctx context.Context, userID uuid.UUID, from,
 		StartAt_3:     to,
 		EndAt:         sql.NullTime{Time: from, Valid: true},
 		Status:        statusParam,
+		Source:        repo.NullSchedulesSource{SchedulesSource: repo.SchedulesSource(source), Valid: source != ""},
 		Query:         query,
 		CursorStartAt: cursorStartAt,
 		CursorID:      cursorID,

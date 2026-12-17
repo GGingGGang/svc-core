@@ -38,13 +38,18 @@ paths:
           in: query
           required: true
           schema: { type: string, format: date-time }
+        - $ref: "#/components/parameters/ScheduleSourceFilter"
         - name: timezone
           in: query
           description: Display timezone for date-only overlap; schedule timezone remains unchanged.
           schema: { type: string, default: UTC }
       responses:
         "200":
-          description: ICS calendar, with X-Event-Count and a 100-event maximum.
+          description: >-
+            ICS calendar, with X-Event-Count and a 100-event maximum.
+            Only filtered exports include X-PLANNED-SOURCE at calendar level
+            before any events. Its value matches the requested source even
+            if the result is empty.
           headers:
             X-Event-Count:
               schema: { type: integer, minimum: 0, maximum: 100 }
@@ -560,6 +565,7 @@ paths:
           description: Cursor returned by the previous page; filters must remain identical.
           schema:
             type: string
+        - $ref: "#/components/parameters/ScheduleSourceFilter"
         - name: timezone
           in: query
           description: IANA display/calendar timezone used only for all-day date overlap and cursor binding; defaults to UTC.
@@ -967,6 +973,14 @@ components:
         accepted from a request body or path parameter.
 
   parameters:
+    ScheduleSourceFilter:
+      name: source
+      in: query
+      description: >-
+        Filter by creation source before pagination or the ICS export limit.
+        Omit to include all sources. Empty, unknown or repeated values return 400.
+      schema:
+        $ref: "#/components/schemas/ScheduleSource"
     ScheduleId:
       name: id
       in: path

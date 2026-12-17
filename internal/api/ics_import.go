@@ -128,7 +128,7 @@ func (h *Handler) ConfirmICSImport(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, "failed to confirm import")
 	default:
-		writeJSON(w, http.StatusCreated, map[string]any{"schedules": schedules})
+		writeJSON(w, http.StatusCreated, map[string]any{"schedules": toScheduleResponses(schedules)})
 	}
 }
 

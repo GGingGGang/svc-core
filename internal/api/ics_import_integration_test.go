@@ -83,8 +83,20 @@ func TestICSImportRequiresSelectionAndConfirmsIdempotently(t *testing.T) {
 	require.Len(t, created.Schedules, 1)
 	require.Equal(t, "Imported two", created.Schedules[0].Title)
 	require.Equal(t, "ics", created.Schedules[0].Source)
+	require.True(t, created.Schedules[0].AllDay)
+	require.NotNil(t, created.Schedules[0].StartDate)
+	require.Equal(t, "2026-10-02", *created.Schedules[0].StartDate)
+	// Go accepts ID as id on decode. Browsers need the exact public field names.
+	var wire struct {
+		Schedules []map[string]any `json:"schedules"`
+	}
+	require.NoError(t, json.Unmarshal(body, &wire))
+	require.Equal(t, created.Schedules[0].ID, wire.Schedules[0]["id"])
+	require.NotContains(t, wire.Schedules[0], "ID")
+	initial := body
 	status, body = confirm()
 	require.Equal(t, http.StatusCreated, status, string(body))
+	require.JSONEq(t, string(initial), string(body))
 	var replay struct {
 		Schedules []scheduleJSON `json:"schedules"`
 	}

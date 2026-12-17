@@ -294,17 +294,13 @@ func (h *Handler) ListSchedules(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list schedules")
 		return
 	}
-	resp := make([]scheduleResponse, 0, len(schedules))
-	for _, schedule := range schedules {
-		resp = append(resp, toScheduleResponse(schedule))
-	}
 	var nextCursor *string
 	if hasMore && len(schedules) != 0 {
 		last := schedules[len(schedules)-1]
 		token := encodeScheduleCursor(last.StartAt, last.ID, filterHash)
 		nextCursor = &token
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"schedules": resp, "next_cursor": nextCursor})
+	writeJSON(w, http.StatusOK, map[string]any{"schedules": toScheduleResponses(schedules), "next_cursor": nextCursor})
 }
 
 type scheduleCursorToken struct {

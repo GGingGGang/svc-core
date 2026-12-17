@@ -11,6 +11,12 @@ manual runbook, not an automated test — see [`E2E.md`](./E2E.md).
 dependency's own go.mod requires it. Application code has no 1.24+/1.25+
 language-feature dependency — the bump only affects the build image.)
 
+## Planned 2026.12.18.1
+
+- Find free time across seven local dates with weekday and buffer filters. All-day creates and edits reject local clock fields that would otherwise be discarded.
+- Calendar import confirmation and idempotent replay return the same `Schedule` fields as list and detail, including `id`, `start_date` and `all_day`.
+- MySQL sessions use UTC. The outbox sets `available_at` explicitly in UTC so a server using a positive time offset cannot delay a new event by that offset. Existing rows retain their original timestamps.
+
 ## Ports
 
 | Port | Purpose |

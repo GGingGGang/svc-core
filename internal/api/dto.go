@@ -120,6 +120,14 @@ type scheduleResponse struct {
 	Recurrence      *service.RecurrenceRule `json:"recurrence,omitempty"`
 }
 
+func toScheduleResponses(schedules []*service.Schedule) []scheduleResponse {
+	resp := make([]scheduleResponse, 0, len(schedules))
+	for _, schedule := range schedules {
+		resp = append(resp, toScheduleResponse(schedule))
+	}
+	return resp
+}
+
 func toScheduleResponse(s *service.Schedule) scheduleResponse {
 	resp := scheduleResponse{
 		ID:          s.ID.String(),

@@ -583,7 +583,7 @@ func (s *Service) updateOne(ctx context.Context, userID, id uuid.UUID, patch Sch
 		return nil, err
 	}
 	if operation == moveOperation {
-		end, err := checkMove(ctx, q, before, *patch.StartAt)
+		end, err := checkMove(ctx, q, before, *patch.StartAt, patch.moveBuffer)
 		if err != nil {
 			return nil, err
 		}

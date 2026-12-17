@@ -257,6 +257,14 @@ boundary returns 422 with code `nonexistent_local_time` or `ambiguous_local_time
 More than 1,000 matching schedules return 422 with code
 `availability_limit_exceeded`. Narrow the search hours and retry.
 
+Supply `buffer_minutes` once to keep 0–120 whole minutes free before and
+after each confirmed timed neighbor. The response echoes the numeric value
+only when supplied. Omission means zero. The check includes nearby events
+outside the window and across midnight. A 15-minute buffer after an event
+ending at 09:45 allows a 10:00 start. The buffer does not shrink the search
+window itself or extend an all-day event into adjacent dates.
+`available_until` already accounts for the gap before the next timed event.
+
 ### Move a schedule
 
 Add both `moving_id` (UUID) and `moving_revision` (positive integer) to
@@ -268,7 +276,10 @@ is unchanged, it tries the next minute in the same opening.
 
 To accept a suggestion, send `POST /schedules/{id}/reschedule` with the
 bearer token, the original strong `If-Match` ETag, a fresh `Idempotency-Key`
-and only the UTC start, for example `{"start_at":"2032-01-01T10:00:00Z"}`.
+and the UTC start. Pass the same optional buffer as in the search, for example
+`{"start_at":"2032-01-01T10:00:00Z","buffer_minutes":15}`. The server checks
+the gap again at save time and returns 409 `slot_unavailable` if it no longer
+fits. Reuse the same buffer on retry. Omission and zero are equivalent.
 Use whole minutes and the Z suffix. A move preserves elapsed duration,
 timezone, reminders and other fields. A missing end stays null. Only the
 selected occurrence moves. Already started recurring occurrences, all-day,

@@ -9,6 +9,37 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func freeSlots(blocks []*repo.ListAvailabilityBlocksRow, start, end time.Time, duration time.Duration) ([]FreeSlot, error) {
+	return freeSlotsWithBuffer(blocks, start, end, duration, time.Time{}, 0)
+}
+
+func TestAvailabilityBuffer(t *testing.T) {
+	start := time.Date(2032, 1, 1, 0, 0, 0, 0, time.UTC)
+	at := func(minutes int) time.Time { return start.Add(time.Duration(minutes) * time.Minute) }
+	buffer := 15 * time.Minute
+	bounds := timedAvailabilityBounds(start, at(180), buffer)
+	require.Equal(t, at(-15), bounds.WindowStart.Time)
+	require.Equal(t, at(-45), bounds.OpenAfter)
+	require.Equal(t, at(195), bounds.WindowEnd)
+	find := func(rows ...*repo.ListAvailabilityBlocksRow) []FreeSlot {
+		got, err := freeSlotsWithBuffer(rows, start, at(180), 30*time.Minute, time.Time{}, buffer)
+		require.NoError(t, err)
+		return got
+	}
+	require.Equal(t, []FreeSlot{{start, at(30), at(180)}}, find())
+	require.Empty(t, find(&repo.ListAvailabilityBlocksRow{AllDay: true}))
+	require.Equal(t, []FreeSlot{{at(5), at(35), at(45)}, {at(120), at(150), at(175)}}, find(
+		&repo.ListAvailabilityBlocksRow{StartAt: at(-40)},
+		&repo.ListAvailabilityBlocksRow{StartAt: at(60)},
+		&repo.ListAvailabilityBlocksRow{StartAt: at(75)},
+		&repo.ListAvailabilityBlocksRow{StartAt: at(190)},
+	))
+	require.Equal(t, []FreeSlot{{start, at(30), at(180)}}, find(
+		&repo.ListAvailabilityBlocksRow{StartAt: at(-45)},
+		&repo.ListAvailabilityBlocksRow{StartAt: at(195)},
+	))
+}
+
 func TestFreeSlotsMergeAndRound(t *testing.T) {
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	at := func(minutes int) time.Time { return start.Add(time.Duration(minutes) * time.Minute) }

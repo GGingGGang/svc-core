@@ -62,19 +62,28 @@ func clearMoveLock(ctx context.Context, tx *sql.Tx, userID uuid.UUID) error {
 	return err
 }
 
-func (s *Service) Reschedule(ctx context.Context, userID uuid.UUID, target MoveTarget, start time.Time, key string) (*Schedule, error) {
-	if key == "" || target.Revision < 1 || start.Second() != 0 || start.Nanosecond() != 0 {
+func moveHash(revision int64, start time.Time, bufferMinutes int) [32]byte {
+	input := strconv.FormatInt(revision, 10) + "|" + start.UTC().Format(time.RFC3339)
+	// Zero keeps the original key valid for retries across a rollout.
+	if bufferMinutes != 0 {
+		input += "|" + strconv.Itoa(bufferMinutes)
+	}
+	return sha256.Sum256([]byte(input))
+}
+
+func (s *Service) Reschedule(ctx context.Context, userID uuid.UUID, target MoveTarget, start time.Time, key string, bufferMinutes int) (*Schedule, error) {
+	if bufferMinutes < 0 || bufferMinutes > MaxBufferMinutes || key == "" || target.Revision < 1 || start.Second() != 0 || start.Nanosecond() != 0 {
 		return nil, ErrInvalidSchedule
 	}
 	start = start.UTC()
-	hash := sha256.Sum256([]byte(strconv.FormatInt(target.Revision, 10) + "|" + start.Format(time.RFC3339)))
-	patch := SchedulePatch{Scope: "this", ExpectedRevision: &target.Revision, StartAt: &start}
+	hash := moveHash(target.Revision, start, bufferMinutes)
+	patch := SchedulePatch{Scope: "this", ExpectedRevision: &target.Revision, StartAt: &start, moveBuffer: time.Duration(bufferMinutes) * time.Minute}
 	return s.updateOne(ctx, userID, target.ID, patch, moveOperation, key, hash)
 }
 
 // checkMove runs inside updateOne, after ownership and revision checks.
 // The end is exclusive, including for all-day blocks in the event's zone.
-func checkMove(ctx context.Context, q *repo.Queries, before *Schedule, start time.Time) (*time.Time, error) {
+func checkMove(ctx context.Context, q *repo.Queries, before *Schedule, start time.Time, buffer time.Duration) (*time.Time, error) {
 	duration, zone, err := moveDetails(before)
 	if err != nil {
 		return nil, err
@@ -85,19 +94,16 @@ func checkMove(ctx context.Context, q *repo.Queries, before *Schedule, start tim
 	end := start.Add(duration)
 	first := start.In(zone)
 	last := end.Add(-time.Nanosecond).In(zone)
-	if start.Year() < 1000 || end.Year() > 9999 || first.Year() < 1000 || last.Year() > 9999 {
+	if !AvailabilityInRange(start, end, buffer) || first.Year() < 1000 || last.Year() > 9999 {
 		return nil, ErrMoveNotSupported
 	}
-	blocks, err := q.ListAvailabilityBlocks(ctx, repo.ListAvailabilityBlocksParams{
-		UserID:      idBytes(before.UserID),
-		ExcludeID:   idBytes(before.ID),
-		FirstDate:   dateBound(first.Format(time.DateOnly)),
-		LastDate:    dateBound(last.Format(time.DateOnly)),
-		WindowStart: sql.NullTime{Time: start, Valid: true},
-		WindowEnd:   end,
-		OpenAfter:   start.Add(-defaultBusyDuration),
-		Limit:       1,
-	})
+	params := timedAvailabilityBounds(start, end, buffer)
+	params.UserID = idBytes(before.UserID)
+	params.ExcludeID = idBytes(before.ID)
+	params.FirstDate = dateBound(first.Format(time.DateOnly))
+	params.LastDate = dateBound(last.Format(time.DateOnly))
+	params.Limit = 1
+	blocks, err := q.ListAvailabilityBlocks(ctx, params)
 	if err != nil {
 		return nil, err
 	}

@@ -13,6 +13,7 @@ import (
 const (
 	maxAvailabilityBlocks = 1000
 	defaultBusyDuration   = 30 * time.Minute
+	MaxBufferMinutes      = 120
 )
 
 var ErrAvailabilityLimit = errors.New("availability exceeds 1000 confirmed schedules")
@@ -23,7 +24,7 @@ type FreeSlot struct {
 
 // Availability uses one bounded snapshot. A partial busy list could produce
 // false openings, so the extra row is an error rather than a pagination hint.
-func (s *Service) Availability(ctx context.Context, userID uuid.UUID, date, timezone string, start, end time.Time, duration time.Duration, moving *MoveTarget) ([]FreeSlot, error) {
+func (s *Service) Availability(ctx context.Context, userID uuid.UUID, date, timezone string, start, end time.Time, duration, buffer time.Duration, moving *MoveTarget) ([]FreeSlot, error) {
 	q := s.q
 	var excludeID []byte
 	var original time.Time
@@ -54,23 +55,33 @@ func (s *Service) Availability(ctx context.Context, userID uuid.UUID, date, time
 		excludeID = idBytes(moving.ID)
 		original = schedule.StartAt
 	}
-	blocks, err := q.ListAvailabilityBlocks(ctx, repo.ListAvailabilityBlocksParams{
-		UserID:      idBytes(userID),
-		ExcludeID:   excludeID,
-		FirstDate:   dateBound(date),
-		LastDate:    dateBound(date),
-		WindowStart: sql.NullTime{Time: start, Valid: true},
-		WindowEnd:   end,
-		OpenAfter:   start.Add(-defaultBusyDuration),
-		Limit:       maxAvailabilityBlocks + 1,
-	})
+	params := timedAvailabilityBounds(start, end, buffer)
+	params.UserID = idBytes(userID)
+	params.ExcludeID = excludeID
+	params.FirstDate, params.LastDate = dateBound(date), dateBound(date)
+	params.Limit = maxAvailabilityBlocks + 1
+	blocks, err := q.ListAvailabilityBlocks(ctx, params)
 	if err != nil {
 		return nil, err
 	}
-	if moving == nil {
-		return freeSlots(blocks, start, end, duration)
+	return freeSlotsWithBuffer(blocks, start, end, duration, original, buffer)
+}
+
+// AvailabilityInRange includes the lookback for schedules with no explicit
+// end. The expanded bounds must still be representable as MySQL DATETIME.
+func AvailabilityInRange(start, end time.Time, buffer time.Duration) bool {
+	return start.UTC().Add(-buffer-defaultBusyDuration).Year() >= 1000 &&
+		end.UTC().Add(buffer).Year() <= 9999
+}
+
+// Both suggestions and writes must find timed neighbors outside the requested
+// interval. Calendar dates for all-day events are supplied separately.
+func timedAvailabilityBounds(start, end time.Time, buffer time.Duration) repo.ListAvailabilityBlocksParams {
+	return repo.ListAvailabilityBlocksParams{
+		WindowStart: sql.NullTime{Time: start.Add(-buffer), Valid: true},
+		WindowEnd:   end.Add(buffer),
+		OpenAfter:   start.Add(-buffer - defaultBusyDuration),
 	}
-	return freeSlotsForMove(blocks, start, end, duration, original)
 }
 
 func effectiveBusyEnd(start time.Time, end sql.NullTime) time.Time {
@@ -82,11 +93,7 @@ func effectiveBusyEnd(start time.Time, end sql.NullTime) time.Time {
 
 // SQL orders blocks by start_at. Keep the latest busy end seen so far to
 // merge nested, overlapping and touching intervals in a single pass.
-func freeSlots(blocks []*repo.ListAvailabilityBlocksRow, start, end time.Time, duration time.Duration) ([]FreeSlot, error) {
-	return freeSlotsForMove(blocks, start, end, duration, time.Time{})
-}
-
-func freeSlotsForMove(blocks []*repo.ListAvailabilityBlocksRow, start, end time.Time, duration time.Duration, original time.Time) ([]FreeSlot, error) {
+func freeSlotsWithBuffer(blocks []*repo.ListAvailabilityBlocksRow, start, end time.Time, duration time.Duration, original time.Time, buffer time.Duration) ([]FreeSlot, error) {
 	if len(blocks) > maxAvailabilityBlocks {
 		return nil, ErrAvailabilityLimit
 	}
@@ -109,11 +116,12 @@ func freeSlotsForMove(blocks []*repo.ListAvailabilityBlocksRow, start, end time.
 			// The query already matched the requested calendar date.
 			return []FreeSlot{}, nil
 		}
-		if !block.StartAt.Before(end) {
+		busyStart := block.StartAt.Add(-buffer)
+		if !busyStart.Before(end) {
 			continue
 		}
-		offer(block.StartAt)
-		until := effectiveBusyEnd(block.StartAt, block.EndAt)
+		offer(busyStart)
+		until := effectiveBusyEnd(block.StartAt, block.EndAt).Add(buffer)
 		if until.After(freeFrom) {
 			freeFrom = until
 		}

@@ -19,6 +19,7 @@ type availabilityWindow struct {
 	StartTime       string `json:"start_time"`
 	EndTime         string `json:"end_time"`
 	DurationMinutes int    `json:"duration_minutes"`
+	BufferMinutes   *int   `json:"buffer_minutes,omitempty"`
 
 	MovingID       *uuid.UUID `json:"moving_id,omitempty"`
 	MovingRevision int64      `json:"moving_revision,omitempty"`
@@ -35,6 +36,11 @@ type availabilitySlot struct {
 	EndFold        string    `json:"end_fold,omitempty"`
 }
 
+func parseBufferMinutes(value string) (int, bool) {
+	minutes, err := strconv.ParseUint(value, 10, 8)
+	return int(minutes), err == nil && minutes <= service.MaxBufferMinutes
+}
+
 func parseAvailability(raw string) (availabilityWindow, error) {
 	var window availabilityWindow
 	query, err := url.ParseQuery(raw)
@@ -45,6 +51,13 @@ func parseAvailability(raw string) (availabilityWindow, error) {
 		if len(query[key]) != 1 || query.Get(key) == "" {
 			return window, errors.New(key + " is required exactly once")
 		}
+	}
+	if values, present := query["buffer_minutes"]; present {
+		minutes, ok := parseBufferMinutes(query.Get("buffer_minutes"))
+		if len(values) != 1 || !ok {
+			return window, errors.New("buffer_minutes must be one integer between 0 and 120")
+		}
+		window.BufferMinutes = &minutes
 	}
 	if query.Has("moving_id") || query.Has("moving_revision") {
 		idText, revisionText := query.Get("moving_id"), query.Get("moving_revision")
@@ -78,10 +91,17 @@ func parseAvailability(raw string) (availabilityWindow, error) {
 		return window, err
 	}
 	window.end, err = resolveWallTime(end, window.zone, "")
-	if err == nil && (window.start.Year() < 1000 || window.end.Year() > 9999) {
+	if err == nil && !service.AvailabilityInRange(window.start, window.end, window.buffer()) {
 		return window, errors.New("search window falls outside the supported UTC date range")
 	}
 	return window, err
+}
+
+func (window availabilityWindow) buffer() time.Duration {
+	if window.BufferMinutes == nil {
+		return 0
+	}
+	return time.Duration(*window.BufferMinutes) * time.Minute
 }
 
 func availabilityFold(at time.Time, zone *time.Location) string {
@@ -118,7 +138,7 @@ func (h *Handler) Availability(w http.ResponseWriter, r *http.Request) {
 	if window.MovingID != nil {
 		moving = &service.MoveTarget{ID: *window.MovingID, Revision: window.MovingRevision}
 	}
-	slots, err := h.svc.Availability(r.Context(), userID, window.Date, window.Timezone, window.start, window.end, time.Duration(window.DurationMinutes)*time.Minute, moving)
+	slots, err := h.svc.Availability(r.Context(), userID, window.Date, window.Timezone, window.start, window.end, time.Duration(window.DurationMinutes)*time.Minute, window.buffer(), moving)
 	if moving != nil && err != nil {
 		writeMoveError(w, err)
 		return

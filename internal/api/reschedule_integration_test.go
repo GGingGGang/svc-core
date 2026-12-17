@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -33,8 +34,12 @@ func TestRescheduleIntegration(t *testing.T) {
 		etag, body string
 		err        error
 	}
-	post := func(owner, id, etag, key, start string) result {
-		req, err := http.NewRequest(http.MethodPost, srv.URL+"/schedules/"+id+"/reschedule", strings.NewReader(`{"start_at":"`+start+`"}`))
+	post := func(owner, id, etag, key, start string, buffer ...int) result {
+		payload := `{"start_at":"` + start + `"`
+		if len(buffer) > 0 {
+			payload += `,"buffer_minutes":` + strconv.Itoa(buffer[0])
+		}
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/schedules/"+id+"/reschedule", strings.NewReader(payload+"}"))
 		if err != nil {
 			return result{err: err}
 		}
@@ -110,6 +115,8 @@ func TestRescheduleIntegration(t *testing.T) {
 	require.Equal(t, "ai", saved.Source)
 	require.JSONEq(t, moved.body, check(post(user, item.ID, rev, "move", target), 200))
 	require.Contains(t, check(post(user, item.ID, rev, "move", initial), 409), "idempotency_conflict")
+	require.JSONEq(t, moved.body, check(post(user, item.ID, rev, "move", target, 0), 200))
+	require.Contains(t, check(post(user, item.ID, rev, "move", target, 15), 409), "idempotency_conflict")
 	availability(user, query, 412)
 	var count int
 	var payload []byte
@@ -124,7 +131,7 @@ func TestRescheduleIntegration(t *testing.T) {
 	allDay := create(user, map[string]any{"all_day": true, "start_date": "2032-01-03", "end_date": "2032-01-04", "timezone": "Asia/Seoul"})
 	check(post(user, allDay.ID, rev, "day", target), 422)
 	require.Contains(t, check(post(user, item.ID, moved.etag, "midnight", "2032-01-02T23:31:00Z"), 409), "slot_unavailable")
-	check(post(user, item.ID, moved.etag, "edge", "2032-01-02T23:30:00Z"), 200)
+	check(post(user, item.ID, moved.etag, "edge", "2032-01-02T23:30:00Z", 120), 200)
 	require.JSONEq(t, moved.body, check(post(user, item.ID, rev, "move", target), 200))
 
 	// The same key in PATCH has its own operation namespace.
@@ -147,6 +154,28 @@ func TestRescheduleIntegration(t *testing.T) {
 	require.Contains(t, single, `"series_id"`)
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM schedules WHERE start_at='2032-02-02 09:00:00' AND revision=1").Scan(&count))
 	require.Equal(t, 1, count)
+
+	t.Run("minimum separation across midnight", func(t *testing.T) {
+		owner := token()
+		create(owner, map[string]any{"start_at": "2032-01-01T23:25:00Z"})
+		create(owner, map[string]any{"start_at": "2032-01-02T00:45:00Z"})
+		const window = "date=2032-01-02&timezone=UTC&start_time=00:00&end_time=00:40&duration_minutes=30&buffer_minutes=10"
+		ordinary := availability(owner, window, 200)
+		require.Contains(t, ordinary, `"buffer_minutes":10`)
+		require.Contains(t, ordinary, `"start_at":"2032-01-02T00:05:00Z"`)
+		require.Contains(t, ordinary, `"available_until":"2032-01-02T00:35:00Z"`)
+		source := create(owner, map[string]any{"start_at": "2032-01-02T00:10:00Z"})
+		require.Contains(t, availability(owner, window, 200), `"slots":[]`)
+		excluding := availability(owner, window+"&moving_id="+source.ID+"&moving_revision=1", 200)
+		require.Contains(t, excluding, `"start_at":"2032-01-02T00:05:00Z"`)
+		for _, tooClose := range []string{"2032-01-02T00:04:00Z", "2032-01-02T00:06:00Z"} {
+			require.Contains(t, check(post(owner, source.ID, rev, "near", tooClose, 10), 409), "slot_unavailable")
+		}
+		const exact = "2032-01-02T00:05:00Z"
+		accepted := check(post(owner, source.ID, rev, "buffer", exact, 10), 200)
+		require.JSONEq(t, accepted, check(post(owner, source.ID, rev, "buffer", exact, 10), 200))
+		require.Contains(t, check(post(owner, source.ID, rev, "buffer", exact, 9), 409), "idempotency_conflict")
+	})
 
 	// Both contenders move ahead of the previous first event.
 	racer := token()

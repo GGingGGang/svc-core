@@ -34,6 +34,7 @@ type Schedule struct {
 // SchedulePatch contains only supplied fields. Pointer-to-pointer fields
 // distinguish omission from an explicit null that clears a nullable column.
 type SchedulePatch struct {
+	moveBuffer       time.Duration // Only reschedule can request separation from other events.
 	ExpectedRevision *int64
 	Scope            string
 	StartFold        string

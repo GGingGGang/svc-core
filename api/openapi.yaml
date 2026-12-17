@@ -136,6 +136,13 @@ paths:
           in: query
           required: true
           schema: { type: integer, minimum: 1, maximum: 720 }
+        - name: buffer_minutes
+          in: query
+          description: >-
+            Minimum elapsed minutes before and after other confirmed timed
+            events, including neighbors outside the query window. Search
+            boundaries and all-day dates are unchanged. Supply once.
+          schema: { type: integer, minimum: 0, maximum: 120, default: 0 }
         - name: moving_id
           in: query
           schema: { type: string, format: uuid }
@@ -156,6 +163,11 @@ paths:
                   start_time: { type: string }
                   end_time: { type: string }
                   duration_minutes: { type: integer }
+                  buffer_minutes:
+                    type: integer
+                    minimum: 0
+                    maximum: 120
+                    description: Echoed only when explicitly requested, including zero.
                   moving_id: { type: string, format: uuid }
                   moving_revision: { type: integer, format: int64 }
                   slots:
@@ -981,7 +993,7 @@ paths:
         Moves only the selected occurrence. Retains timezone, reminders and
         elapsed duration (1 to 720 whole minutes). A missing end blocks
         30 minutes and remains null. Started recurring occurrences cannot
-        move. The original key, ETag and destination replay a committed move
+        move. The key, ETag, destination and buffer replay a committed move
         for 24 hours independently of ordinary PATCH requests.
       parameters:
         - $ref: "#/components/parameters/ScheduleId"
@@ -1007,6 +1019,15 @@ paths:
                   format: date-time
                   description: UTC with Z suffix, zero seconds and zero fractional seconds.
                   example: "2032-01-01T10:00:00Z"
+                buffer_minutes:
+                  type: integer
+                  minimum: 0
+                  maximum: 120
+                  default: 0
+                  description: >-
+                    Recheck this many elapsed minutes on each side against other
+                    confirmed timed events. All-day dates retain their boundaries.
+                    Zero and omission are equivalent for retries.
       responses:
         "200":
           description: Updated schedule or committed replay.
@@ -1024,7 +1045,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: The slot is occupied or the key has different input.
+          description: The slot or required buffer is unavailable, or the key has different input.
           content:
             application/json:
               schema:

@@ -1,11 +1,20 @@
 package service
 
 import (
+	"crypto/sha256"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestMoveBufferHash(t *testing.T) {
+	start := time.Date(2032, 1, 1, 9, 0, 0, 0, time.UTC)
+	legacy := sha256.Sum256([]byte("7|2032-01-01T09:00:00Z"))
+	require.Equal(t, legacy, moveHash(7, start, 0))
+	require.NotEqual(t, legacy, moveHash(7, start, 5))
+	require.NotEqual(t, moveHash(7, start, 5), moveHash(7, start, 10))
+}
 
 func TestMoveDetails(t *testing.T) {
 	start := time.Date(2026, 3, 8, 6, 30, 0, 0, time.UTC)
@@ -36,10 +45,10 @@ func TestMoveDetails(t *testing.T) {
 func TestMovePreservesGapButSkipsOriginalStart(t *testing.T) {
 	start := time.Date(2030, 1, 1, 9, 0, 0, 0, time.UTC)
 	until := start.Add(3 * time.Hour)
-	got, err := freeSlotsForMove(nil, start, until, time.Hour, start)
+	got, err := freeSlotsWithBuffer(nil, start, until, time.Hour, start, 0)
 	require.NoError(t, err)
 	require.Equal(t, []FreeSlot{{start.Add(time.Minute), start.Add(61 * time.Minute), until}}, got)
-	got, err = freeSlotsForMove(nil, start, start.Add(time.Hour), time.Hour, start)
+	got, err = freeSlotsWithBuffer(nil, start, start.Add(time.Hour), time.Hour, start, 0)
 	require.NoError(t, err)
 	require.Empty(t, got)
 }
